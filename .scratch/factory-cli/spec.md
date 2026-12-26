@@ -156,6 +156,10 @@ Where this differs from the factory's glossary:
 79. As a user, I want only my own confirmation to count as an approval, so that no agent approves its own work.
 80. As a user, I want none of these hooks and rules in my other Claude sessions, so that my normal work is unaffected.
 
+### Upkeep
+
+81. As a user, I want to update the pinned skills from their originals with one command that shows me what changed, so that I get improvements without being surprised by them.
+
 ## Implementation Decisions
 
 ### Shape
@@ -292,7 +296,8 @@ At most three Tickets are under way at once, which also limits the Reviewers. A 
 
 - Where a pinned skill calls another, it calls the pinned one. No pinned skill names a skill, agent or command that the plugin does not have, so that the plugin works in a Claude Code with nothing else installed.
 - The skills are copies and not a dependency on their authors' plugins, because some are changed here, and so that one install is enough.
-- A file lists each skill's source, version, licence and changes.
+- A file lists each skill's source, version, licence and changes. The changes are kept apart from the untouched original.
+- Pinned skills are updated only by a command that the user runs. It shows what changed in the original, puts the changes made here back on top, stops where the two clash, runs the tests, and keeps the result only when the user approves. The four Goldfish reviews are too different from their originals for that, so for them it only says that the original changed.
 - `goldfish` runs the reviews that fit the document: comprehension and zoom-out for the Spec, risks for the design, readiness, with coverage, for the breakdown. Each runs in a fresh subagent that is given the document and not the conversation.
 
 ## Testing Decisions
