@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
-import { builder, built, checksOf } from './builds.ts';
+import { builder, built, checksOf, deslopped } from './builds.ts';
 import { factoryWith, git, stateOf, write, type Herdr } from './support.ts';
 
 const integration = 'factory/greeting/integration';
@@ -18,16 +18,23 @@ const release = (folder: string, name: string) => rmSync(join(folder, `../hold-$
 const ticketOf = (folder: string, name: string) =>
   stateOf(folder).tickets.find((ticket: { name: string }) => ticket.name === name);
 
-/** Plays each Implementer, which commits a file of its own and reports. */
+/** Plays each Implementer, which commits a file of its own and reports, and then its deslop. */
 async function report(folder: string, fake: Herdr, ...names: string[]) {
   for (const name of names) {
     const implementer = builder(folder, name, fake);
     implementer.commit(`${name}.txt`, `${name}\n`);
     await implementer.report();
   }
+  await deslopped(folder, fake, ...names);
 }
 
-const opened = (fake: Herdr) => fake.terminals().map((each) => each.labels['factory.ticket']).sort();
+/** The Tickets an Implementer was started for. */
+const opened = (fake: Herdr) =>
+  fake
+    .terminals()
+    .filter((each) => each.labels['factory.role'] === 'implementer')
+    .map((each) => each.labels['factory.ticket'])
+    .sort();
 
 /**
  * Makes git wait, while the file "hold-merge" is there, at the moment it moves the integration branch of the clone, which
@@ -119,6 +126,7 @@ describe('Tickets of one repo', () => {
       implementer.commit('same.txt', `${name}\n`);
       await implementer.report();
     }
+    await deslopped(folder, fake, '01-a', '02-b');
 
     await run('next');
 

@@ -74,6 +74,8 @@ export function applyBlockers({ tickets, blockers }: Pick<State, 'tickets' | 'bl
     } else {
       // It goes on at build, and what was reported and checked before the answer no longer counts.
       Object.assign(ticket, { step: null, report: null, checked: null, failure: null, interrupt: null });
+      // Deslop is done again, as the Implementer changes its work. One that is unfinished is cut short first.
+      if (!ticket.deslop?.unhanded) ticket.deslop = null;
     }
   }
 }

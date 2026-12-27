@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { approvedFeature, builder, built, checksOf } from './builds.ts';
+import { approvedFeature, builder, built, checksOf, deslopped } from './builds.ts';
 import { factory, factoryWith, git, ok, stateOf, write } from './support.ts';
 
 const plugin = resolve(import.meta.dirname, '..');
@@ -24,7 +24,8 @@ describe('the Build from start to merge', () => {
     const implementer = builder(folder, '01-say-hello', fake);
     implementer.commit('hello.txt', 'hello\n');
     await implementer.report('I built it.\n\n## Choices made alone\n\nThe greeting is lowercase.\n');
-    expect(stateOf(folder).tickets[0]).toMatchObject({ state: 'running', step: 'checks' });
+    expect(stateOf(folder).tickets[0]).toMatchObject({ state: 'running', step: 'deslop' });
+    await deslopped(folder, fake, '01-say-hello');
 
     const second = await run('next');
 

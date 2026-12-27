@@ -407,9 +407,9 @@ export async function startOver([name, ...rest]: string[]): Promise<number> {
         `${name} is ${ticket.state}. Only a Paused or Stopped Ticket, or one that has begun and waits to go on, is started over.`,
       );
     }
-    if (ticket.job && isAlive(ticket.job.pid)) {
-      throw new Refusal(`Another command has ${name} in hand, as process ${ticket.job.pid}. Run this again once it ends.`);
-    }
+    // A Ticket that is being halted is marked by its interrupt.
+    const holder = [ticket.job?.pid, ticket.interrupt?.pid].find((pid) => pid && isAlive(pid));
+    if (holder) throw new Refusal(`Another command has ${name} in hand, as process ${holder}. Run this again once it ends.`);
     const command = ticket.job?.command;
     ticket.job = { kind: 'restart', pid: process.pid, ...(command && { command }) };
     return { state, ticket: structuredClone(ticket) };
@@ -446,6 +446,8 @@ export async function startOver([name, ...rest]: string[]): Promise<number> {
       sessions: { implementer: { id: randomUUID(), terminal: null, tab: null, closed: false } },
       step: halted ? 'build' : null,
       job: null,
+      // It is deslopped again after its next report.
+      deslop: null,
       report: null,
       failure: null,
       checked: null,

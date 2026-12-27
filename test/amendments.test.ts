@@ -3,7 +3,7 @@ import { chmodSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
-import { builder, built } from './builds.ts';
+import { builder, built, deslopped, deslopper } from './builds.ts';
 import { design, spec, ticket } from './documents.ts';
 import { factoryFed, factoryWith, git, startFactoryWith, stateOf, write, type Herdr } from './support.ts';
 
@@ -35,12 +35,14 @@ const draft = (folder: string, path: string, content: string, number = 1) => wri
 const head = (folder: string) => git(folder, 'rev-parse', 'HEAD');
 const committed = (folder: string) => git(folder, 'show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean);
 
+/** Plays the Implementers and then the deslops, so that the checks come next. */
 async function report(folder: string, fake: Herdr, ...names: string[]) {
   for (const name of names) {
     const implementer = builder(folder, name, fake);
     implementer.commit(`${name}.txt`, `${name}\n`);
     await implementer.report();
   }
+  await deslopped(folder, fake, ...names);
 }
 
 type Run = (...args: string[]) => Promise<string>;
@@ -409,6 +411,80 @@ describe('start-over', () => {
     await run('start-over', '01-a');
     await run('next');
     expect(messagesOf(fake, '01-a')[1]).toContain("The user's answer: x");
+  });
+});
+
+describe('a Ticket at deslop', () => {
+  /** "01-a" has reported and its deslop is at work, halfway through. "02-b" can raise a Blocker. */
+  async function atDeslop() {
+    const setup = await build({ '01-a': uses, '02-b': {} });
+    const { folder, fake, run } = setup;
+    await run('next');
+    const implementer = builder(folder, '01-a', fake);
+    implementer.commit('a.txt', 'a\n');
+    await implementer.report();
+    await run('next');
+    const deslop = deslopper(folder, '01-a', fake);
+    deslop.commit('tidy.txt', 'tidy\n');
+    write(deslop.worktree, 'half.txt', 'half\n');
+    const terminal: string = ticketOf(folder, '01-a').sessions.deslop.terminal;
+    return { ...setup, implementer, deslop, terminal };
+  }
+
+  const stateOfTerminal = (fake: Herdr, address: string) => fake.terminals().find((each) => each.address === address)!.state;
+
+  /** Reports once more, and expects a new deslop for it. */
+  async function deslopsAgain(folder: string, fake: Herdr, run: Run) {
+    const implementer = builder(folder, '01-a', fake);
+    implementer.commit('after.txt', 'after\n');
+    await implementer.report();
+    expect(ticketOf(folder, '01-a')).toMatchObject({ step: 'deslop', deslop: null });
+    await run('next');
+    expect(ticketOf(folder, '01-a').deslop).toMatchObject({ outcome: null });
+    expect(fake.terminals().filter((each) => each.labels['factory.role'] === 'deslop')).toHaveLength(2);
+  }
+
+  it('that a proposal stops has its deslop cut short, as when a Blocker stops it', async () => {
+    const { folder, fake, run, deslop, implementer, terminal } = await atDeslop();
+    await builder(folder, '02-b', fake).raise();
+    expect(statesOf(folder)['01-a']).toBe('running');
+    const before = ticketOf(folder, '01-a').deslop.before;
+    await run('draft-amendment', '1');
+    draft(folder, 'docs/design.md', changed());
+
+    await run('propose-amendment', '1');
+
+    expect(ticketOf(folder, '01-a')).toMatchObject({ state: 'stopped', step: 'deslop', deslop: null, interrupt: null });
+    expect(interrupted(fake)).toEqual([terminalOf(folder, '01-a'), terminal]);
+    expect(stateOfTerminal(fake, terminal)).toBe('finished');
+    expect(git(implementer.worktree, 'rev-parse', 'HEAD')).toBe(before);
+    expect(git(implementer.worktree, 'status', '--porcelain')).toBe('');
+    expect((await deslop.tryDone()).stderr).toContain('No deslop of');
+
+    await run('approve', 'amendment', '1', await propose(run), 'x');
+    await run('next');
+    expect(ticketOf(folder, '01-a')).toMatchObject({ state: 'running', step: 'build' });
+    await deslopsAgain(folder, fake, run);
+  });
+
+  it('is started over with the tab of its deslop closed, its work kept and a new deslop after the next report', async () => {
+    const { folder, fake, run, terminal } = await atDeslop();
+    // So that the Blocker leaves the deslop, and its tab, as they are.
+    fake.answer('herdr-app do tab.close', { code: 1, output: 'no window' });
+    await builder(folder, '02-b', fake).raise({ inQuestion: ['Greeting'] });
+    expect(ticketOf(folder, '01-a')).toMatchObject({ state: 'stopped', step: 'deslop', deslop: { unhanded: true } });
+    fake.answer('herdr-app do tab.close', undefined);
+
+    await run('start-over', '01-a');
+
+    expect(stateOfTerminal(fake, terminal)).toBe('finished');
+    expect(ticketOf(folder, '01-a')).toMatchObject({ state: 'stopped', step: 'build', deslop: null });
+    const web = join(folder, 'web');
+    expect(git(web, 'show', 'factory/greeting/01-a-earlier-1:tidy.txt')).toBe('tidy');
+    expect(git(web, 'show', 'factory/greeting/01-a-earlier-1:half.txt')).toBe('half');
+    await run('answer', '1', 'x');
+    await run('next');
+    await deslopsAgain(folder, fake, run);
   });
 });
 

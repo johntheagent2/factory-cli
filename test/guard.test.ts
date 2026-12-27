@@ -253,13 +253,19 @@ describe.concurrent('a decision of the user', () => {
 
   it('leaves an Implementer its report and the status, and the Orchestrator no report', async () => {
     for (const role of ['implementer', 'deslop'] as const) {
-      await shells(role, 'node "{S}" report-done "{R}/report.md"', passed);
       await shells(role, 'node "{S}" status', passed);
       await shells(role, 'node "{S}" raise-blocker "{R}/blocker.md"', passed);
     }
+    await shells('implementer', 'node "{S}" report-done "{R}/report.md"', passed);
     await shells('orchestrator', 'node "{S}" raise-blocker "{R}/blocker.md"', refused);
     await shells('orchestrator', 'node "{S}" report-done "{R}/report.md"', refused);
     await shells('orchestrator', 'node "{S}" status', passed);
+  });
+
+  it('leaves "deslop-done" to deslop, which may not report as the Implementer', async () => {
+    await shells('deslop', 'node "{S}" deslop-done', passed);
+    for (const role of ['orchestrator', 'implementer', 'reviewer'] as const) await shells(role, 'node "{S}" deslop-done', refused);
+    await shells('deslop', 'node "{S}" report-done "{R}/report.md"', refused);
   });
 });
 
@@ -305,6 +311,10 @@ describe.concurrent('an Implementer and deslop', () => {
     for (const role of both) await shells(role, command, refused);
   });
 
+  it('leaves an Implementer to report at the end of a line that writes', async () => {
+    await shells('implementer', 'npm test > out.log && node "{S}" report-done "{R}/report.md"', passed);
+  });
+
   it('may not pipe code that writes outside to an interpreter in PowerShell', async () => {
     const command = "@'\nopen('C:/data/canary/f','w')\n'@ | python -";
     for (const role of both) await refused(role, 'PowerShell', { command });
@@ -331,7 +341,7 @@ describe.concurrent('an Implementer and deslop', () => {
     'echo high > out.txt',
     'echo "see ../x" >> notes.md',
     'npm install && npm run typecheck',
-    'npm test > out.log && node "{S}" report-done "{R}/report.md"',
+    'npm test > out.log && node "{S}" status',
   ])('may run %j', async (command) => {
     for (const role of both) await shells(role, command, passed);
   });

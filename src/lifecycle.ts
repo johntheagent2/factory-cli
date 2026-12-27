@@ -141,8 +141,8 @@ export function standingOf(folder: string, approvals: Approvals, kind: DocumentK
   return reasons.length === 0 ? { status: 'approved' } : { status: 'lapsed', why: reasons.join('; ') };
 }
 
-/** The Steps of a Ticket in order. Deslop and review are not built yet. */
-const steps: Step[] = ['build', 'checks', 'merge'];
+/** The Steps of a Ticket in order. Review is not built yet. */
+const steps: Step[] = ['build', 'deslop', 'checks', 'merge'];
 
 /** The Step a Ticket goes back to when the integration branch moved since its checks. */
 export const stepWhenMoved: Step = 'checks';
@@ -167,6 +167,61 @@ export function takeAttempt(ticket: Ticket): void {
 
 /** The Step that follows, or null when the Ticket is merged. */
 export const stepAfter = (step: Step): Step | null => steps[steps.indexOf(step) + 1] ?? null;
+
+/**
+ * The Step that follows an Implementer's report. Deslop is done once, and again only when what it did was dropped with a
+ * failure of the Implementer's own work.
+ */
+export function stepAfterReport(ticket: Ticket): Step {
+  if (ticket.deslop?.again) ticket.deslop = null;
+  return ticket.deslop ? stepAfter('deslop')! : stepAfter('build')!;
+}
+
+/** How long a deslop may take, from the start of its session. */
+export const deslopMinutes = 20;
+
+/**
+ * Puts the worktree back and forgets what deslop did, for whatever cuts a deslop short. Its session must be at work no
+ * more. Nothing happens once its work was handed over or the worktree put back.
+ */
+export function forgetDeslop(worktree: string, branch: string, ticket: Ticket): void {
+  if (!ticket.deslop?.unhanded) return;
+  workspace.restore(worktree, branch, ticket.deslop.before);
+  ticket.deslop = null;
+}
+
+/**
+ * Whether a deslop that has not handed over is to be cut short, as its Ticket was stopped, or has gone on since. Not
+ * while a command is still starting its session, or is starting the Ticket over, which keeps what the deslop left.
+ */
+export function deslopCutShort({ deslop, state, step, job }: Ticket, isAlive: (pid: number) => boolean): boolean {
+  if (!deslop?.unhanded || ((job?.kind === 'open' || job?.kind === 'restart') && isAlive(job.pid))) return false;
+  return state !== 'running' || step !== 'deslop';
+}
+
+/** Whether the tab of a Ticket's deslop is to be closed, which is as soon as its deslop is not at work. */
+export function deslopTabToClose(ticket: Ticket): boolean {
+  const session = ticket.sessions.deslop;
+  if (!session?.terminal || session.closed) return false;
+  return ticket.step !== 'deslop' || ticket.deslop?.outcome !== null;
+}
+
+/**
+ * What is due of a Ticket at deslop. A dropped one has its worktree put back only once its tab is closed, so that
+ * nothing of its session works there any more.
+ */
+function dueInDeslop(ticket: Ticket, skipped: Set<string>): Due['kind'] | null {
+  if (!ticket.deslop) return 'open';
+  if (ticket.deslop.outcome === null) return skipped.has(skipKeys.watch(ticket)) ? null : 'watch';
+  const session = ticket.sessions.deslop;
+  return session?.terminal && !session.closed ? null : 'putback';
+}
+
+/** What a command leaves alone for the rest of its run without leaving the Ticket alone. */
+export const skipKeys = {
+  watch: (ticket: { name: string }) => `${ticket.name} watch`,
+  close: (ticket: { name: string }) => `${ticket.name} close`,
+};
 
 /** How many Tickets are under way at once. A Ticket takes a place from build to merge, also while it has a failure. */
 export const atOnce = 3;
@@ -203,16 +258,21 @@ export function due(tickets: Ticket[], frozen: boolean, skipped: Set<string>, is
     .filter((ticket) => !skipped.has(ticket.name) && isToHalt(ticket, isAlive))
     .map((ticket): Due => ({ kind: 'halt', ticket }));
   for (const ticket of tickets.filter(free)) {
-    const session = ticket.sessions.implementer;
     if (ticket.state === 'merged') {
-      if (session?.terminal && !session.closed) found.push({ kind: 'close', ticket });
+      const open = Object.values(ticket.sessions).some((session) => session.terminal && !session.closed);
+      if (open) found.push({ kind: 'close', ticket });
     } else if (ticket.state !== 'running') continue;
     // A command that ended while it opened the tab left its mark.
     else if (ticket.job?.kind === 'open') found.push({ kind: 'open', ticket });
     // It goes on after a Blocker, which its Implementer is to be told before anything else.
     else if (ticket.untold.length > 0) found.push({ kind: 'resume', ticket });
+    else if (deslopTabToClose(ticket) && !skipped.has(skipKeys.close(ticket))) found.push({ kind: 'close', ticket });
     else if (ticket.failure) {
       if (toSend(ticket)) found.push({ kind: 'send', ticket });
+    }
+    else if (ticket.step === 'deslop') {
+      const kind = dueInDeslop(ticket, skipped);
+      if (kind) found.push({ kind, ticket });
     }
     else if (ticket.step === 'checks') found.push({ kind: 'checks', ticket });
     else if (ticket.step === 'merge' && !frozen && !merging.has(ticket.repo)) {
@@ -232,11 +292,13 @@ export function due(tickets: Ticket[], frozen: boolean, skipped: Set<string>, is
 }
 
 /**
- * Whether the Ticket's tab is still to be interrupted and no command is doing that, or a command that is gone left one
- * of the repo's commands running for a Ticket that is not at work.
+ * Whether the Ticket's tab is still to be interrupted or its deslop to be cut short and no command is doing that, or a
+ * command that is gone left one of the repo's commands running for a Ticket that is not at work.
  */
-function isToHalt({ interrupt, job, state }: Ticket, isAlive: (pid: number) => boolean): boolean {
-  if (interrupt && !(interrupt.pid !== null && isAlive(interrupt.pid))) return true;
+function isToHalt(ticket: Ticket, isAlive: (pid: number) => boolean): boolean {
+  const { interrupt, job, state } = ticket;
+  if (interrupt) return !(interrupt.pid !== null && isAlive(interrupt.pid));
+  if (deslopCutShort(ticket, isAlive)) return true;
   return state !== 'running' && Boolean(job?.command) && !isAlive(job!.pid);
 }
 

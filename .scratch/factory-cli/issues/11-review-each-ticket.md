@@ -6,7 +6,7 @@
 
 **Blocked by:** 04 (Interview, Spec and Goldfish review), 07 (Refuse what each role must not do), 09 (Send failed checks and conflicts back to the Implementer)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] The Reviewer runs in a tab of its own with the pinned `code-review`, on the Ticket's diff only, and with the approved documents
 - [ ] In the command that hands over the findings, the Implementer is pointed to them, without the Orchestrator in between

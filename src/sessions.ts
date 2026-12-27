@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { plugin, reportsOf, worktreeOf } from './places.ts';
-import type { State, Ticket } from './state.ts';
+import type { AgentRole, State, Ticket } from './state.ts';
 import { integrationBranchOf, ticketBranchOf } from './workspace.ts';
 
 export { plugin, reportsOf, worktreeOf };
@@ -22,6 +22,15 @@ export function guardSettings(folder: string, role: string, ticket?: string) {
   const hook = { type: 'command', command: process.execPath, args, timeout: 30, onFailure: 'block' };
   // A repo's own settings must not turn the guard off.
   return { disableAllHooks: false, hooks: { PreToolUse: [{ hooks: [hook] }] } };
+}
+
+/**
+ * The hook that tells the Orchestrator that a session's turn has ended. Written as the guard's, but nothing blocks when it
+ * fails: a session must always be able to stop.
+ */
+function stopHook(folder: string, role: AgentRole, ticket: string) {
+  const args = [join(plugin, 'src/factory.ts'), 'turn-ended', role, ticket, '--in', folder];
+  return { hooks: [{ type: 'command', command: process.execPath, args, timeout: 15 }] };
 }
 
 /** With forward slashes, and none at the end. */
@@ -50,11 +59,13 @@ const rule = (tool: 'Read' | 'Edit', folder: string) =>
   `${tool}(//${forward(folder).replace(/^([a-z]):/i, (_, drive: string) => drive.toLowerCase())}/**)`;
 
 /** The settings of a session, whose "env" says to a hook which session it is. */
-function settingsOf(folder: string, state: State, ticket: Ticket, role: string) {
+function settingsOf(folder: string, state: State, ticket: Ticket, role: AgentRole) {
   const readOnly = [join(folder, 'docs'), ...state.repos.map((repo) => join(folder, repo.name))];
   const gitNetwork = state.repos.find((repo) => repo.name === ticket.repo)!.gitNetwork;
+  const { disableAllHooks, hooks } = guardSettings(folder, role, ticket.name);
   return {
-    ...guardSettings(folder, role, ticket.name),
+    disableAllHooks,
+    hooks: { ...hooks, Stop: [stopHook(folder, role, ticket.name)] },
     autoMemoryEnabled: false,
     attribution: false,
     disableClaudeAiConnectors: true,
@@ -80,7 +91,7 @@ function settingsOf(folder: string, state: State, ticket: Ticket, role: string) 
 }
 
 /** An agent of the plugin as the program of a session: its frontmatter and its instructions. */
-function agentOf(role: string) {
+function agentOf(role: AgentRole) {
   const text = readFileSync(join(plugin, 'agents', `${role}.md`), 'utf8').replaceAll('\r\n', '\n');
   const [, frontmatter, instructions] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text)!;
   const fields = Object.fromEntries(frontmatter!.split('\n').map((line) => line.split(/:\s*(.*)/s).slice(0, 2)));
@@ -98,11 +109,20 @@ function elsewhere(folder: string, state: State, ticket: Ticket): string[] {
     );
 }
 
-function firstMessage(folder: string, state: State, ticket: Ticket): string {
+/** The repo's commands, as a first message gives them. */
+function commandLines(state: State, ticket: Ticket): string[] {
   const repo = state.repos.find((each) => each.name === ticket.repo)!;
-  const commands = Object.entries(repo.commands!)
-    .filter(([, command]) => command)
-    .map(([kind, command]) => `  ${kind}: ${command}`);
+  return [
+    'The commands of the repo, run from the root of the worktree and written for cmd.exe:',
+    ...Object.entries(repo.commands!)
+      .filter(([, command]) => command)
+      .map(([kind, command]) => `  ${kind}: ${command}`),
+  ];
+}
+
+const script = `node "${join(plugin, 'src/factory.ts')}"`;
+
+function implementerMessage(folder: string, state: State, ticket: Ticket): string[] {
   const docs = join(folder, 'docs');
   const glossary = join(docs, 'GLOSSARY.md');
   const reports = reportsOf(folder, ticket.name);
@@ -113,16 +133,37 @@ function firstMessage(folder: string, state: State, ticket: Ticket): string {
     `Ticket: ${join(docs, 'issues', `${ticket.name}.md`)}`,
     ...(existsSync(glossary) ? [`Glossary: ${glossary}`] : []),
     ...elsewhere(folder, state, ticket),
-    'The commands of the repo, run from the root of the worktree and written for cmd.exe:',
-    ...commands,
+    ...commandLines(state, ticket),
     `Report folder: ${reports}`,
-    `When you are done, write your report as a file in that folder and run, in the worktree: node "${join(plugin, 'src/factory.ts')}" report-done "<the file>"`,
-  ].join('\n');
+    `When you are done, write your report as a file in that folder and run, in the worktree: ${script} report-done "<the file>"`,
+  ];
 }
 
-/** Writes the files of the Implementer's session and returns the program to run. */
-export function implementerArgv(folder: string, state: State, ticket: Ticket, sessionId: string): string[] {
-  const role = 'implementer';
+function deslopMessage(_folder: string, state: State, ticket: Ticket): string[] {
+  return [
+    `You are the deslop of the Ticket ${ticket.name}. Remove the AI slop from its diff, in this worktree, on its branch ${ticketBranchOf(state.feature, ticket.name)}.`,
+    `The diff of the Ticket: git diff ${integrationBranchOf(state.feature)}...HEAD`,
+    ...commandLines(state, ticket),
+    `When you are done and everything is committed, also if you changed nothing, run in the worktree: ${script} deslop-done`,
+  ];
+}
+
+const firstMessages = { implementer: implementerMessage, deslop: deslopMessage };
+
+/** The name of the tab, and of the session, of a role for a Ticket. */
+export const tabName = (ticket: string, role: AgentRole) => (role === 'implementer' ? ticket : `${ticket} ${role}`);
+
+/** The labels by which Herdr and a later command know the session. */
+export const labelsOf = (state: State, ticket: Ticket, role: AgentRole, sessionId: string, space: string) => ({
+  'herdr.space': space,
+  'factory.feature': state.feature,
+  'factory.ticket': ticket.name,
+  'factory.role': role,
+  'factory.session': sessionId,
+});
+
+/** Writes the files of the session of this role for the Ticket and returns the program to run. */
+export function sessionArgv(folder: string, state: State, ticket: Ticket, role: AgentRole, sessionId: string): string[] {
   const { model, effort, tools, instructions } = agentOf(role);
   const sessions = join(folder, 'sessions');
   const settings = join(sessions, `${ticket.name}-${role}.json`);
@@ -138,7 +179,7 @@ export function implementerArgv(folder: string, state: State, ticket: Ticket, se
     ...['--model', model, '--effort', effort, '--permission-mode', 'auto'],
     ...['--setting-sources', 'project', '--strict-mcp-config', '--settings', settings, '--plugin-dir', plugin],
     ...['--add-dir', reports, '--tools', tools, '--append-system-prompt-file', prompt],
-    ...['--session-id', sessionId, '--name', ticket.name],
-    firstMessage(folder, state, ticket),
+    ...['--session-id', sessionId, '--name', tabName(ticket.name, role)],
+    firstMessages[role](folder, state, ticket).join('\n'),
   ];
 }
