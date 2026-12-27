@@ -115,7 +115,7 @@ describe('approve', () => {
 /** A Feature whose three documents are approved, with its repo confirmed. */
 async function approved() {
   const folder = await feature();
-  await ok(folder, 'repo', 'web', '--change', '--no-git-network', '--test=git status');
+  await ok(folder, 'confirm-repo', 'web', '--change', '--no-git-network', '--test=git status');
   write(folder, 'docs/spec.md', spec);
   write(folder, 'docs/design.md', design());
   write(folder, 'docs/issues/01-a.md', ticket());
@@ -137,7 +137,7 @@ const allApproved = ['Spec: approved', 'design: approved', 'breakdown: approved'
 describe('the order of approvals', () => {
   it('does not let the design be approved before the Spec, nor the breakdown before the design', async () => {
     const folder = await feature();
-    await ok(folder, 'repo', 'web', '--change', '--no-git-network', '--test=git status');
+    await ok(folder, 'confirm-repo', 'web', '--change', '--no-git-network', '--test=git status');
     write(folder, 'docs/spec.md', spec);
     write(folder, 'docs/design.md', design());
     write(folder, 'docs/issues/01-a.md', ticket());
@@ -235,7 +235,7 @@ describe('a changed document', () => {
 describe('status', () => {
   it('tells the repos, what stops the Build from the setup, and what is missing or not approved', async () => {
     const folder = await feature('web', 'library');
-    await ok(folder, 'repo', 'library', '--read-only', '--no-git-network');
+    await ok(folder, 'confirm-repo', 'library', '--read-only', '--no-git-network');
     write(folder, 'docs/spec.md', spec);
 
     const output = await ok(join(folder, 'docs'), 'status');

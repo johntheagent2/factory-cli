@@ -21,8 +21,8 @@ async function designWith(section: string) {
 
 beforeAll(async () => {
   folder = await feature('web', 'library', 'notes');
-  await ok(folder, 'repo', 'web', '--change', '--no-git-network', '--test=git status');
-  await ok(folder, 'repo', 'library', '--read-only', '--no-git-network');
+  await ok(folder, 'confirm-repo', 'web', '--change', '--no-git-network', '--test=git status');
+  await ok(folder, 'confirm-repo', 'library', '--read-only', '--no-git-network');
   write(folder, 'docs/spec.md', spec);
   write(folder, 'web/src/clock.ts', 'export class Clock {}\n');
   await approve(folder, 'spec');

@@ -74,7 +74,7 @@ function repoOf(ticket: string, markdown: string, repos: Repo[]): string {
   const found = repos.find((repo) => repo.name.toLowerCase() === value.toLowerCase());
   if (!found) throw new Error(`Ticket ${ticket} names the repo ${value}, which the Feature does not have. ${how}`);
   if (found.role === null) {
-    throw new Error(`Ticket ${ticket} names the repo ${value}, which is not confirmed yet. Record it with "repo ${found.name}".`);
+    throw new Error(`Ticket ${ticket} names the repo ${value}, which is not confirmed yet. Record it with "confirm-repo ${found.name}".`);
   }
   if (found.role !== 'change') throw new Error(`Ticket ${ticket} names the repo ${value}, which is only for reading. ${how}`);
   return found.name;

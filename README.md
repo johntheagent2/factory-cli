@@ -42,14 +42,14 @@ The last three are typed in the Feature folder. `grill-with-docs` runs on `/fact
 | Command | Does |
 |---|---|
 | `init <name> <repo>... [--in <folder>]` | Makes `<folder>/<name>/` (by default in the current folder) with a clone of each repo. A repo is the path of your checkout or a URL |
-| `repo <name> (--change \| --read-only) (--git-network \| --no-git-network) [--install=..] [--typecheck=..] [--test=..]` | Records what you confirmed for one repo. It replaces all of it: a command left out is none |
+| `confirm-repo <name> (--change \| --read-only) (--git-network \| --no-git-network) [--install=..] [--typecheck=..] [--test=..]` | Records what you confirmed for one repo. It replaces all of it: a command left out is none |
 | `prove` | Fetches each repo, fast-forwards its main branch, runs the recorded commands on it and records the result. Exits non-zero while the Build cannot start |
 | `open` | Opens a Herdr tab named after the Feature, in the space of the terminal it is run from, in the Feature folder, running `claude --plugin-dir <plugin>`. The window goes over to it. Without a reachable Herdr it refuses and says how to start `claude` by hand |
 | `status` | Shows the repos, what stops the Build from the setup, and for each document whether it is missing, not approved, approved, or lapsed and why |
 | `show <spec\|design\|breakdown>` | Prints the files of the document, what changed since its last approval, everything that would make an approval refused, and a fingerprint of the content |
 | `approve <spec\|design\|breakdown> <fingerprint>` | Your approval of what `show` printed. It commits exactly the files of that document and records the commit |
 
-`repo` and `prove` can be run again at any time before the Build.
+`confirm-repo` and `prove` can be run again at any time before the Build.
 
 ## Rules
 
@@ -64,7 +64,7 @@ The last three are typed in the Feature folder. `grill-with-docs` runs on `/fact
 
 ## Your decisions
 
-`approve` and `repo` are your decisions. `init` writes "ask" rules for them into `.claude/settings.json` of the Feature folder, for Bash and PowerShell, so that Claude Code asks you in every permission mode, also when the command is part of a longer line. The rules hold in sessions started in the Feature folder, such as the tab `open` makes, and in no other.
+`approve` and `confirm-repo` are your decisions. `init` writes "ask" rules for them into `.claude/settings.json` of the Feature folder, for Bash and PowerShell, so that Claude Code asks you in every permission mode, also when the command is part of a longer line or its name is quoted. The rules hold in sessions started in the Feature folder, such as the tab `open` makes, and in no other.
 
 ## Approvals
 

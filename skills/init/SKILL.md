@@ -57,7 +57,7 @@ Done when the user has answered for every repo. Record only what they confirmed.
 Once for each repo:
 
 ```
-repo <name> (--change | --read-only) (--git-network | --no-git-network) --install="..." --typecheck="..." --test="..."
+confirm-repo <name> (--change | --read-only) (--git-network | --no-git-network) --install="..." --typecheck="..." --test="..."
 ```
 
 Leave out a command the repo does not have. Every call replaces all that was recorded for the repo, so always give all of it.

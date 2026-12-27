@@ -22,8 +22,9 @@ const instructions = {
 
 /** The settings of the Orchestrator, under which Claude Code asks the user for each of these commands. */
 function writeSettings(folder: string, decisions: string[]): void {
-  // Anywhere in the line, as a rule that starts with the program is passed by `bash -c "..."`.
-  const ask = decisions.flatMap((name) => ['Bash', 'PowerShell'].map((shell) => `${shell}(*factory.ts* ${name}*)`));
+  // Anywhere in the line, as a rule that starts with the program is passed by `bash -c "..."`, and with nothing before
+  // the name, so that a quoted one is asked about too.
+  const ask = decisions.flatMap((name) => ['Bash', 'PowerShell'].map((shell) => `${shell}(*factory.ts*${name}*)`));
   mkdirSync(join(folder, '.claude'));
   writeFileSync(join(folder, '.claude/settings.json'), `${JSON.stringify({ permissions: { ask } }, null, 2)}\n`);
 }
@@ -126,7 +127,7 @@ export async function init([name, ...given]: string[], flags: Flags, decisions: 
 
   console.log(`Feature folder: ${folder}`);
   for (const source of sources) console.log(`  ${source.name}: ${join(folder, source.name)}`);
-  console.log('Next: read each clone, confirm its commands with the user, record them with "repo", then run "prove".');
+  console.log('Next: read each clone, confirm its commands with the user, record them with "confirm-repo", then run "prove".');
   return 0;
 }
 
@@ -141,13 +142,13 @@ function oneOf(flags: Flags, yes: string, no: string): boolean {
 /** Why the Build cannot start, as far as setting up the Feature goes. */
 function obstacles({ repos }: State): string[] {
   return repos.flatMap(({ name, main, role, commands, proof }) => {
-    if (!role) return [`${name}: not confirmed yet. Record it with "repo ${name}".`];
+    if (!role) return [`${name}: not confirmed yet. Record it with "confirm-repo ${name}".`];
     if (role === 'change' && !commands?.test) {
-      return [`${name}: may change and has no test command. Record one with "repo ${name}".`];
+      return [`${name}: may change and has no test command. Record one with "confirm-repo ${name}".`];
     }
     if (!proof) return [`${name}: its commands have not been run on ${main}. Run "prove".`];
     if (!proof.ok) {
-      return [`${name}: "${proof.failure?.command}" failed on ${main}. Correct it with "repo ${name}", then run "prove".`];
+      return [`${name}: "${proof.failure?.command}" failed on ${main}. Correct it with "confirm-repo ${name}", then run "prove".`];
     }
     return [];
   });
@@ -180,7 +181,7 @@ export async function recordRepo([name, ...rest]: string[], flags: Flags): Promi
     else workspace.removeBranch(clonePath, branch, repo.main);
     if (JSON.stringify(repo.commands) !== JSON.stringify(commands)) repo.proof = null;
     Object.assign(repo, { role, gitNetwork, commands });
-    log(state, `repo ${name}: ${JSON.stringify({ role, gitNetwork, ...commands })}`);
+    log(state, `confirm-repo ${name}: ${JSON.stringify({ role, gitNetwork, ...commands })}`);
     return obstacles(state);
   });
 
@@ -200,7 +201,7 @@ function startProving(folder: string) {
       throw new Refusal(`"prove" is running already, as process ${state.proving.pid}. Wait for it to end.`);
     }
     const recorded = state.repos.flatMap(({ name, main, commands }) => (commands ? [{ name, main, commands }] : []));
-    if (recorded.length === 0) throw new Refusal('No commands are recorded yet. Record them with "repo <name>" first.');
+    if (recorded.length === 0) throw new Refusal('No commands are recorded yet. Record them with "confirm-repo <name>" first.');
     for (const { name, main } of recorded) {
       const clonePath = join(folder, name);
       if (workspace.checkedOutBranch(clonePath) !== main) {
@@ -222,7 +223,7 @@ export async function prove(given: string[]): Promise<number> {
       const clonePath = join(folder, name);
       try {
         workspace.fetchMain(clonePath, main);
-        // Under the lock, so that "repo" does not make or remove the branch meanwhile.
+        // Under the lock, so that "confirm-repo" does not make or remove the branch meanwhile.
         await updateState(folder, () => workspace.fastForward(clonePath, main, branch));
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;

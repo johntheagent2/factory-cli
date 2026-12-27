@@ -28,13 +28,25 @@ describe('init', () => {
 
     expect(settings.permissions.ask.sort()).toEqual(
       [
-        'Bash(*factory.ts* approve*)',
-        'Bash(*factory.ts* repo*)',
-        'PowerShell(*factory.ts* approve*)',
-        'PowerShell(*factory.ts* repo*)',
+        'Bash(*factory.ts*approve*)',
+        'Bash(*factory.ts*confirm-repo*)',
+        'PowerShell(*factory.ts*approve*)',
+        'PowerShell(*factory.ts*confirm-repo*)',
       ].sort(),
     );
     expect(git(folder, 'ls-files', '.claude')).toBe('.claude/settings.json');
+  });
+
+  it('asks for no command that is no decision, as none has the name of one in its own', async () => {
+    const settings = JSON.parse(readFileSync(join(folder, '.claude/settings.json'), 'utf8'));
+    const decisions = (settings.permissions.ask as string[]).map((rule) => /factory\.ts\*(.+)\*\)$/.exec(rule)![1]);
+    // The usage lists every command, one to a line.
+    const usage = (await factory(folder)).stderr.split('Usage:')[1];
+    const names = [...usage.matchAll(/^ {2}([a-z-]+)/gm)].map((found) => found[1]);
+    const others = names.filter((name) => !decisions.includes(name));
+
+    expect(names).toEqual(expect.arrayContaining([...decisions, 'init', 'status']));
+    expect(others.filter((other) => decisions.some((decision) => other.includes(decision)))).toEqual([]);
   });
 });
 

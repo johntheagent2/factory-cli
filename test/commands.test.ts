@@ -26,13 +26,13 @@ const ran = (folder: string) => readFileSync(join(folder, 'ran.log'), 'utf8').tr
 
 const confirmed = ['--change', '--no-git-network', '--test=node check.mjs test'];
 
-describe('repo', () => {
+describe('confirm-repo', () => {
   it('records what the user confirmed, found from anywhere inside the Feature folder', async () => {
     const folder = await feature('web', 'library');
 
     const output = await ok(
       join(folder, 'web'),
-      'repo',
+      'confirm-repo',
       'web',
       '--change',
       '--git-network',
@@ -40,7 +40,7 @@ describe('repo', () => {
       '--typecheck=node check.mjs typecheck',
       '--test=node check.mjs test',
     );
-    await ok(join(folder, 'docs'), 'repo', 'library', '--read-only', '--no-git-network');
+    await ok(join(folder, 'docs'), 'confirm-repo', 'library', '--read-only', '--no-git-network');
 
     expect(output).toContain('node check.mjs typecheck');
     expect(stateOf(folder).repos).toMatchObject([
@@ -63,25 +63,25 @@ describe('repo', () => {
     const folder = await feature('web', 'library');
     const web = join(folder, 'web');
 
-    await ok(folder, 'repo', 'web', ...confirmed);
-    await ok(folder, 'repo', 'library', '--read-only', '--no-git-network');
+    await ok(folder, 'confirm-repo', 'web', ...confirmed);
+    await ok(folder, 'confirm-repo', 'library', '--read-only', '--no-git-network');
 
     expect(branches(web)).toEqual([integration, 'main']);
     expect(git(web, 'rev-parse', integration)).toBe(git(web, 'rev-parse', 'origin/main'));
     expect(git(web, 'symbolic-ref', '--short', 'HEAD')).toBe('main');
     expect(branches(join(folder, 'library'))).toEqual(['main']);
 
-    await ok(folder, 'repo', 'web', '--read-only', '--no-git-network');
+    await ok(folder, 'confirm-repo', 'web', '--read-only', '--no-git-network');
 
     expect(branches(web)).toEqual(['main']);
   });
 
   it.each([
-    [['repo', 'web', '--no-git-network'], 'either --change or --read-only'],
-    [['repo', 'web', '--change', '--read-only', '--no-git-network'], 'either --change or --read-only'],
-    [['repo', 'web', '--change'], 'either --git-network or --no-git-network'],
-    [['repo', 'wbe', ...confirmed], 'The repos are: web'],
-    [['repo', 'web', ...confirmed, '--tset=x'], 'Usage: repo <name>'],
+    [['confirm-repo', 'web', '--no-git-network'], 'either --change or --read-only'],
+    [['confirm-repo', 'web', '--change', '--read-only', '--no-git-network'], 'either --change or --read-only'],
+    [['confirm-repo', 'web', '--change'], 'either --git-network or --no-git-network'],
+    [['confirm-repo', 'wbe', ...confirmed], 'The repos are: web'],
+    [['confirm-repo', 'web', ...confirmed, '--tset=x'], 'Usage: confirm-repo <name>'],
     [['frobnicate'], 'There is no command "frobnicate"'],
   ])('refuses %j', async (args, reason) => {
     const folder = await feature('web');
@@ -96,7 +96,7 @@ describe('repo', () => {
   });
 
   it('refuses outside a Feature folder', async () => {
-    const { code, stderr } = await factory(tempDir(), 'repo', 'web', ...confirmed);
+    const { code, stderr } = await factory(tempDir(), 'confirm-repo', 'web', ...confirmed);
 
     expect(code).not.toBe(0);
     expect(stderr).toContain('is in no Feature folder');
@@ -106,7 +106,7 @@ describe('repo', () => {
 describe('prove', () => {
   it('runs the commands on the main branch and records that they passed', async () => {
     const folder = await feature('web');
-    await ok(folder, 'repo', 'web', ...confirmed, '--install=node check.mjs install', '--typecheck=node check.mjs typecheck');
+    await ok(folder, 'confirm-repo', 'web', ...confirmed, '--install=node check.mjs install', '--typecheck=node check.mjs typecheck');
 
     const output = await ok(folder, 'prove');
 
@@ -117,8 +117,8 @@ describe('prove', () => {
 
   it('records a failure with its output, so that the Build cannot start, and can be run again', async () => {
     const folder = await feature('web', 'library');
-    await ok(folder, 'repo', 'web', '--change', '--no-git-network', '--typecheck=node check.mjs typecheck 3', '--test=node check.mjs test');
-    await ok(folder, 'repo', 'library', '--read-only', '--no-git-network', '--test=node check.mjs library');
+    await ok(folder, 'confirm-repo', 'web', '--change', '--no-git-network', '--typecheck=node check.mjs typecheck 3', '--test=node check.mjs test');
+    await ok(folder, 'confirm-repo', 'library', '--read-only', '--no-git-network', '--test=node check.mjs library');
 
     const failed = await factory(folder, 'prove');
 
@@ -133,7 +133,7 @@ describe('prove', () => {
     });
     expect(stateOf(folder).repos[1].proof).toMatchObject({ ok: true });
 
-    await ok(folder, 'repo', 'web', ...confirmed);
+    await ok(folder, 'confirm-repo', 'web', ...confirmed);
     await ok(folder, 'prove');
 
     expect(stateOf(folder).repos[0].proof).toMatchObject({ ok: true });
@@ -141,7 +141,7 @@ describe('prove', () => {
 
   it('says that the Build cannot start while a repo that may change has no test command', async () => {
     const folder = await feature('web');
-    const recorded = await ok(folder, 'repo', 'web', '--change', '--no-git-network');
+    const recorded = await ok(folder, 'confirm-repo', 'web', '--change', '--no-git-network');
 
     const { code, stdout } = await factory(folder, 'prove');
 
@@ -152,7 +152,7 @@ describe('prove', () => {
 
   it('says that the Build cannot start while a repo is not confirmed', async () => {
     const folder = await feature('web', 'library');
-    await ok(folder, 'repo', 'web', ...confirmed);
+    await ok(folder, 'confirm-repo', 'web', ...confirmed);
 
     const { code, stdout } = await factory(folder, 'prove');
 
@@ -162,13 +162,13 @@ describe('prove', () => {
 
   it('keeps the proof when the same commands are recorded again, and drops it for new ones', async () => {
     const folder = await feature('web');
-    await ok(folder, 'repo', 'web', ...confirmed);
+    await ok(folder, 'confirm-repo', 'web', ...confirmed);
     await ok(folder, 'prove');
 
-    await ok(folder, 'repo', 'web', '--change', '--git-network', '--test=node check.mjs test');
+    await ok(folder, 'confirm-repo', 'web', '--change', '--git-network', '--test=node check.mjs test');
     expect(stateOf(folder).repos[0].proof).toMatchObject({ ok: true });
 
-    await ok(folder, 'repo', 'web', '--change', '--git-network', '--test=node check.mjs other');
+    await ok(folder, 'confirm-repo', 'web', '--change', '--git-network', '--test=node check.mjs other');
     expect(stateOf(folder).repos[0].proof).toBeNull();
   });
 
@@ -177,7 +177,7 @@ describe('prove', () => {
 
     expect((await factory(folder, 'prove')).stderr).toContain('No commands are recorded');
 
-    await ok(folder, 'repo', 'web', ...confirmed);
+    await ok(folder, 'confirm-repo', 'web', ...confirmed);
     git(join(folder, 'web'), 'switch', '-c', 'elsewhere');
     const { code, stderr } = await factory(folder, 'prove');
 
