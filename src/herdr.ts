@@ -84,6 +84,10 @@ interface Seen {
   address: string;
   state: string;
   status?: { state: string; msg?: string } | null;
+  /** The number of turns so far. */
+  turn?: number;
+  /** When the status last changed, in milliseconds since 1970. */
+  status_ms?: number;
   labels?: Record<string, string>;
 }
 
@@ -93,24 +97,33 @@ export function terminalLabelled(key: string, value: string): string | undefined
   return terminals.find((each) => each.labels?.[key] === value)?.address;
 }
 
-/** How a session stands, as far as it may need somebody. */
+/** What Herdr says of a session. */
 export interface Standing {
-  /** At a prompt, after a failed turn, after a finished turn, interrupted or just started, or with its program ended. */
-  how: 'blocked' | 'error' | 'done' | 'idle' | 'ended';
+  /**
+   * At a prompt, after a failed turn, after a finished turn, interrupted or just started, in a turn, with no status, or
+   * with its program ended.
+   */
+  how: 'blocked' | 'error' | 'done' | 'idle' | 'working' | 'none' | 'ended';
   message: string;
+  turn: number;
+  /** When the status last changed. */
+  since?: number;
 }
 
 export function standingOf(terminal: string): Standing | undefined {
+  const ended: Standing = { how: 'ended', message: '', turn: 0 };
   let seen: Seen;
   try {
     seen = JSON.parse(run('hc', 'get', terminal, '--json')) as Seen;
   } catch (error) {
-    if ((error as Error).message.includes('not_found')) return { how: 'ended', message: '' };
+    if ((error as Error).message.includes('not_found')) return ended;
     throw error;
   }
-  if (seen.state === 'finished') return { how: 'ended', message: '' };
-  const { state, msg = '' } = seen.status ?? { state: '' };
-  if (state === 'blocked' || state === 'error' || state === 'done' || state === 'idle') return { how: state, message: msg };
+  if (seen.state === 'finished') return ended;
+  const { state, msg = '' } = seen.status ?? { state: 'none' };
+  if (state === 'blocked' || state === 'error' || state === 'done' || state === 'idle' || state === 'working' || state === 'none') {
+    return { how: state, message: msg, turn: seen.turn ?? 0, since: seen.status_ms };
+  }
 }
 
 export const send = (terminal: string, text: string) => void run('hc', 'send', terminal, text);

@@ -2,16 +2,18 @@
  * The final diffs: the review of the whole diff of each repo that changed, the fix Tickets made of what it finds and of
  * what the user sends back, and the user's approval, which holds while the content of the diff is what they saw.
  */
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { unsettled } from './blockers.ts';
 import { checkReportFile, unstarted } from './commands.ts';
 import * as herdr from './herdr.ts';
-import { atOnce, settle } from './lifecycle.ts';
-import { closeTabOf, listed, sessionProblem, tabShowing, tellOrchestrator } from './next.ts';
+import { atOnce, isToInterrupt, settle } from './lifecycle.ts';
+import { closeTabOf, firstMessageOf, listed, tabShowing, tellOrchestrator } from './next.ts';
+import { arrive, interruptFinal } from './pause.ts';
 import { finalNameOf, reportsOf, worktreeOf } from './places.ts';
 import { Refusal } from './refusal.ts';
+import { deliver, needOfFinal } from './attention.ts';
 import { agentArgv, commandLines, labelsOf, script, ticketFileOf } from './sessions.ts';
 import { findFeatureFolder, isAlive, log, oneWorktreeAtATime, readState, updateState, type FinalReview, type State, type Ticket } from './state.ts';
 import { readReviewFile } from './tickets.ts';
@@ -21,19 +23,6 @@ import * as workspace from './workspace.ts';
 
 /** The sections of a diff, one for each file. */
 const sectionsOf = (diff: string) => diff.split(/^(?=diff --git )/m).filter(Boolean);
-
-/**
- * The diff without line numbers and object ids, which change as main moves. Of a binary file the ids are all there is to
- * tell one content from another, so they stay.
- */
-function normalized(section: string): string {
-  const binary = /^Binary files /m.test(section);
-  return section
-    .split('\n')
-    .filter((line) => binary || !line.startsWith('index '))
-    .map((line) => (line.startsWith('@@ ') ? '@@' : line))
-    .join('\n');
-}
 
 /** Lines added and removed, and files. */
 function sizeOf(diff: string): { files: number; added: number; removed: number } {
@@ -60,7 +49,7 @@ function finalDiff(folder: string, state: State, name: string) {
   const content = workspace.diffBetween(clonePath, base, head);
   // Read byte by byte, so that no two contents read the same.
   const text = content.toString('latin1');
-  const fingerprint = createHash('sha256').update(sectionsOf(text).map(normalized).join(''), 'latin1').digest('hex').slice(0, 12);
+  const fingerprint = workspace.diffIdOf(text).slice(0, 12);
   return { base, head, content, text, fingerprint };
 }
 
@@ -104,7 +93,7 @@ export function addFixTicket(folder: string, state: State, repo: string, title: 
 
 const entryOf = (state: State, repo: string) => state.finals.find((each) => each.repo === repo)!;
 
-const tabNameOf = (repo: string) => `${repo} final review`;
+export const tabNameOf = (repo: string) => `${repo} final review`;
 
 /** What the Reviewer of the whole diff is told: pointers, what to look for, and how to hand over. */
 function firstMessage(folder: string, state: State, repo: string, base: string): string[] {
@@ -166,7 +155,10 @@ async function openReview(folder: string, repo: string, skipped: Set<string>): P
         return latest;
       });
       const owner = { name, repo };
-      const argv = agentArgv(folder, now, owner, 'reviewer', id, tabNameOf(repo), firstMessage(folder, now, repo, base).join('\n'), [join(folder, 'reports')]);
+      const message = firstMessage(folder, now, repo, base).join('\n');
+      const argv = agentArgv(folder, now, owner, 'reviewer', id, tabNameOf(repo), message, [join(folder, 'reports')]);
+      // Kept, so that it can be sent again if it is lost.
+      writeFileSync(firstMessageOf(folder, name, 'reviewer'), message);
       terminal = herdr.startSession({ folder: worktree, parent, labels: labelsOf(now, owner, 'reviewer', id, space), argv });
     }
   } catch (error) {
@@ -178,9 +170,14 @@ async function openReview(folder: string, repo: string, skipped: Set<string>): P
     console.log(`${repo}: no tab could be opened for its final Reviewer. ${(error as Error).message}\n"next" tries again when it is run again.`);
     return;
   }
-  await updateState(folder, (now) => {
-    entryOf(now, repo).session!.terminal = terminal;
+  const startedAt = new Date().toISOString();
+  const paused = await updateState(folder, (now) => {
+    const session = entryOf(now, repo).session!;
+    Object.assign(session, { terminal, startedAt });
+    // Paused while its session was started.
+    if (now.paused) session.pause = { pid: null };
     log(now, `${repo}: its final Reviewer runs in terminal ${terminal}`);
+    return Boolean(now.paused);
   });
   let tab: string | null = null;
   try {
@@ -195,6 +192,41 @@ async function openReview(folder: string, repo: string, skipped: Set<string>): P
     if (entry.job?.pid === process.pid) entry.job = null;
   });
   console.log(`${repo}: opened a tab for its final Reviewer`);
+  if (paused) await arrive({ id, terminal, tab, closed: false, startedAt });
+}
+
+/** Asks the final Reviewer, whose reading a pause ended, to read the diff as it is now, in the session it has. */
+async function askAgain(folder: string, repo: string, skipped: Set<string>, justSent: Set<string>): Promise<void> {
+  const name = finalNameOf(repo);
+  const release = (change: (entry: FinalReview) => void) =>
+    updateState(folder, (now) => {
+      const entry = entryOf(now, repo);
+      if (entry.job?.pid !== process.pid) return;
+      entry.job = null;
+      change(entry);
+    });
+  const state = await readState(folder);
+  if (state.paused) return release(() => {});
+  const { base, head } = finalDiff(folder, state, repo);
+  await oneWorktreeAtATime(folder, repo, () => workspace.addDetachedWorktree(join(folder, repo), worktreeOf(folder, name), head));
+  const now = await updateState(folder, (latest) => {
+    entryOf(latest, repo).reading = { base, head };
+    return latest;
+  });
+  const problem = deliver(entryOf(now, repo).session!, () => {
+    justSent.add(name);
+    return [
+      `The factory's script, about your final review of ${repo}: read again.`,
+      'Your reading does not count, so read it from the start.',
+      ...firstMessage(folder, now, repo, base),
+    ].join('\n');
+  });
+  if (problem) skipped.add(name);
+  await release((entry) => {
+    if (problem) entry.reading = null;
+    else entry.session!.sentAt = new Date().toISOString();
+  });
+  console.log(`${repo}: its final Reviewer ${problem ? `is not asked to read again, as ${problem}. "next" tries again when it is run again.` : 'reads again'}`);
 }
 
 /** Closes the tab of a final Reviewer whose report is taken. */
@@ -211,50 +243,83 @@ async function closeReview(folder: string, repo: string, skipped: Set<string>): 
   });
 }
 
-/**
- * Claims what is due of the final reviews and returns it to be run, each saying false when it failed unexpectedly. A
- * review starts once, when every Ticket of the breakdown is merged, no Blocker is open and no fix Ticket of its repo is
- * under way, at most three at a time, and not while the Baseline is `frozen`.
- */
-export function dueFinals(folder: string, state: State, frozen: boolean, skipped: Set<string>): (() => Promise<boolean>)[] {
-  const free = ({ repo, job }: FinalReview) => !skipped.has(finalNameOf(repo)) && !(job && isAlive(job.pid));
-  const found: { repo: string; action: typeof openReview }[] = [];
-  const claim = (entry: FinalReview, kind: 'open' | 'close', action: typeof openReview) => {
-    entry.job = { kind, pid: process.pid };
-    found.push({ repo: entry.repo, action });
-  };
+export interface FinalDue {
+  repo: string;
+  kind: 'open' | 'ask' | 'close' | 'pause';
+}
 
+export const finalKey = ({ repo, kind }: FinalDue) => `next final ${kind} ${repo}`;
+
+const pauseKey = (repo: string) => `${finalNameOf(repo)} pause`;
+
+/**
+ * What is due of the final reviews. A review starts once, when every Ticket of the breakdown is merged, no Blocker is
+ * open and no fix Ticket of its repo is under way, at most three at a time, and not while the Baseline is `frozen`. While
+ * the Build is paused, only Reviewers are interrupted.
+ */
+export function finalsDue(folder: string, state: State, frozen: boolean, skipped: Set<string>): FinalDue[] {
+  if (state.paused) {
+    return state.finals
+      .filter(({ repo, session }) => session && isToInterrupt(session, isAlive) && !skipped.has(pauseKey(repo)))
+      .map(({ repo }) => ({ repo, kind: 'pause' }));
+  }
+  const free = ({ repo, job }: FinalReview) => !skipped.has(finalNameOf(repo)) && !(job && isAlive(job.pid));
+  const found: FinalDue[] = [];
   for (const entry of state.finals.filter(free)) {
-    const { session, read, job } = entry;
-    if (read && session?.terminal && !session.closed) claim(entry, 'close', closeReview);
+    const { repo, session, reading, read, job } = entry;
+    if (read) {
+      if (session?.terminal && !session.closed) found.push({ repo, kind: 'close' });
+    }
     // A command that ended while it opened the tab left its mark.
-    else if (!read && job?.kind === 'open') claim(entry, 'open', openReview);
+    else if (job?.kind === 'open') found.push({ repo, kind: 'open' });
+    else if (session?.terminal && !session.closed && !reading && !frozen) found.push({ repo, kind: 'ask' });
   }
 
   const built = state.tickets.every((ticket) => ticket.fix || ticket.state === 'merged');
   if (built && !frozen && !state.blockers.some(unsettled)) {
     let places = atOnce - state.finals.filter((each) => !each.read && each.session).length;
     for (const repo of changedRepos(folder, state)) {
-      let entry = state.finals.find((each) => each.repo === repo);
-      if (places <= 0 || unmerged(state, repo).length > 0 || entry?.read || entry?.session) continue;
-      entry ??= state.finals[state.finals.push({ repo, job: null, session: null, reading: null, read: null, notes: [], approval: null }) - 1]!;
-      if (!free(entry)) continue;
-      entry.session = { id: randomUUID(), terminal: null, tab: null, closed: false };
-      log(state, `${repo}: opening a tab for its final Reviewer`);
-      claim(entry, 'open', openReview);
+      const entry = state.finals.find((each) => each.repo === repo);
+      if (places <= 0 || unmerged(state, repo).length > 0 || entry?.read || entry?.session || (entry && !free(entry))) continue;
+      if (skipped.has(finalNameOf(repo))) continue;
+      found.push({ repo, kind: 'open' });
       places -= 1;
     }
   }
+  return found;
+}
 
-  return found.map(({ repo, action }) => async () => {
-    try {
-      await action(folder, repo, skipped);
-      return true;
-    } catch (error) {
-      skipped.add(finalNameOf(repo));
-      console.error(`${repo}: its final review could not go on. ${(error as Error).stack ?? String(error)}`);
-      return false;
+/**
+ * Claims what is due of the final reviews and returns it to be run, each saying false when it failed unexpectedly. What
+ * is sent to a Reviewer is noted in `justSent`.
+ */
+export function dueFinals(folder: string, state: State, frozen: boolean, skipped: Set<string>, justSent: Set<string>): (() => Promise<boolean>)[] {
+  return finalsDue(folder, state, frozen, skipped).map(({ repo, kind }) => {
+    let entry = state.finals.find((each) => each.repo === repo);
+    entry ??= state.finals[state.finals.push({ repo, job: null, session: null, reading: null, read: null, notes: [], approval: null }) - 1]!;
+    // An interrupt is claimed by its own mark, as another command may have the review in hand.
+    if (kind === 'pause') entry.session!.pause = { pid: process.pid };
+    else entry.job = { kind: kind === 'ask' ? 'review' : kind, pid: process.pid };
+    if (kind === 'open' && !entry.session) {
+      entry.session = { id: randomUUID(), terminal: null, tab: null, closed: false };
+      log(state, `${repo}: opening a tab for its final Reviewer`);
     }
+    return async () => {
+      try {
+        if (kind === 'open') await openReview(folder, repo, skipped);
+        else if (kind === 'ask') await askAgain(folder, repo, skipped, justSent);
+        else if (kind === 'close') await closeReview(folder, repo, skipped);
+        else {
+          skipped.add(pauseKey(repo));
+          for (const line of await interruptFinal(folder, repo)) console.log(line);
+        }
+        return true;
+      } catch (error) {
+        skipped.add(finalNameOf(repo));
+        console.error(`${repo}: its final review could not go on. ${(error as Error).stack ?? String(error)}`);
+        return false;
+      }
+    };
   });
 }
 
@@ -275,6 +340,8 @@ export async function reportFinalReview(folder: string, repo: string, path: stri
     const { mustFix, notes, problems } = readReviewFile(readFileSync(path, 'utf8'), []);
     if (problems.length > 0) throw new Refusal(`The review is not taken:\n${listed(problems)}`);
     Object.assign(entry, { read: { at: new Date().toISOString(), head: entry.reading.head }, notes, job: null });
+    // One that could not be interrupted is done, so there is nothing left to interrupt.
+    delete entry.session?.pause;
     log(state, `${repo}: its final diff is reviewed, ${mustFix.length} to fix, ${notes.length} note(s), ${path}`);
     const findings = mustFix.map(({ title, text }) => `## ${title}\n\n${text}\n`).join('\n');
     const fix =
@@ -406,20 +473,48 @@ function standingLine(folder: string, state: State, repo: string): string {
 }
 
 /** Where each changed repo stands, once the Tickets of the breakdown are merged, as "status" and "next" print it. */
-export function finalLines(folder: string, state: State): string[] {
+export function finalLines(folder: string, state: State, justSent: Set<string>): string[] {
   if (state.finals.length === 0 && !state.tickets.every((ticket) => ticket.state === 'merged')) return [];
   const changed = changedRepos(folder, state);
   if (changed.length === 0) return ['Final diffs: no repo has changed.'];
   const lines = changed.flatMap((repo) => {
-    const { session, read } = state.finals.find((each) => each.repo === repo) ?? {};
-    const open = session?.terminal && !session.closed;
-    const problem = open && !read ? sessionProblem(session.terminal!, false, '"report-review"') : null;
+    const entry = state.finals.find((each) => each.repo === repo);
+    const session = entry?.session;
+    let problem: string | undefined;
+    try {
+      problem = entry && needOfFinal(entry, justSent.has(finalNameOf(repo)))?.text;
+    } catch (error) {
+      problem = `Herdr could not be asked how it is. ${(error as Error).message}`;
+    }
     return [
       `  ${repo}: ${standingLine(folder, state, repo)}`,
-      ...(open ? [`    tab: "${tabNameOf(repo)}" (terminal ${session.terminal})`] : []),
+      ...(session?.terminal && !session.closed ? [`    tab: "${tabNameOf(repo)}" (terminal ${session.terminal})`] : []),
       ...(problem ? [`    session: ${problem}`] : []),
     ];
   });
-  const approved = changed.every((repo) => unmerged(state, repo).length === 0 && approvalHolds(folder, state, repo));
+  const approved = changed.every((repo) => isApproved(folder, state, repo));
   return ['Final diffs:', ...lines, ...(approved ? ['Every changed repo is approved. The landing is next.'] : [])];
+}
+
+const isApproved = (folder: string, state: State, repo: string) => unmerged(state, repo).length === 0 && approvalHolds(folder, state, repo);
+
+/** Whether nothing is left to wait for: every Ticket is merged and every changed repo approved. */
+export const finalsDone = (folder: string, state: State) =>
+  state.tickets.every((ticket) => ticket.state === 'merged') &&
+  changedRepos(folder, state).every((repo) => isApproved(folder, state, repo));
+
+/** What "news" tells of the repos once every Ticket is merged: each that waits for the user, and that all are approved. */
+export function finalNews(folder: string, state: State): { key: string; line: string }[] {
+  const changed = changedRepos(folder, state);
+  if (changed.length === 0) return [{ key: 'approved', line: 'No repo has changed, so nothing waits for the user.' }];
+  if (changed.every((repo) => isApproved(folder, state, repo))) {
+    return [{ key: 'approved', line: 'Every changed repo is approved. The landing is next.' }];
+  }
+  return changed
+    .filter((repo) => state.finals.find((each) => each.repo === repo)?.read && !isApproved(folder, state, repo))
+    .map((repo) => ({
+      // By the diff, so that it is told again when an approval has lapsed.
+      key: `waits ${repo} ${finalDiff(folder, state, repo).fingerprint}`,
+      line: `${repo}: it waits for the user. Run "show final ${repo}" and bring it to them.`,
+    }));
 }

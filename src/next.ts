@@ -1,6 +1,6 @@
 /** "next": does all that is due, at the same time, and says where every Ticket stands. */
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Refusal } from './refusal.ts';
@@ -17,13 +17,18 @@ import {
   type Commands,
   type Failure,
   type Job,
+  type Session,
   type State,
   type Ticket,
 } from './state.ts';
 import * as workspace from './workspace.ts';
 import { labelsOf, plugin, reportsOf, reviewerPointers, sessionArgv, tabName, worktreeOf } from './sessions.ts';
 import * as herdr from './herdr.ts';
+import { impactsDue, impactWaitOf, unreadFor, writeImpactChecks } from './impact.ts';
 import { concerns, raiseBlocker, unsettled, applyBlockers } from './blockers.ts';
+import { finalNameOf } from './places.ts';
+import { deliver, needOf, needOfFinal, type Need } from './attention.ts';
+import { arrive, carryOn, interruptPaused } from './pause.ts';
 import {
   atOnce,
   deslopMinutes,
@@ -32,6 +37,7 @@ import {
   documents,
   deslopCutShort,
   due,
+  isToInterrupt,
   fixAttempts,
   fixRounds,
   openFindings,
@@ -51,7 +57,7 @@ import {
   type Due,
   type Standing,
 } from './lifecycle.ts';
-import { dueFinals, finalLines } from './final.ts';
+import { dueFinals, finalKey, finalLines, finalsDue } from './final.ts';
 
 export const listed = (lines: string[]) => lines.map((line) => `  ${line}`).join('\n');
 
@@ -94,6 +100,13 @@ function claim(state: State, { kind, ticket }: Due): void {
   // An interrupt is claimed by its own mark, as another command may have the Ticket in hand.
   if (kind === 'halt') {
     ticket.interrupt = { pid: process.pid };
+    return;
+  }
+  // So are the interrupts of a pause, session by session.
+  if (kind === 'pause') {
+    for (const session of Object.values(ticket.sessions)) {
+      if (isToInterrupt(session, isAlive)) session.pause = { pid: process.pid };
+    }
     return;
   }
   // A deslop is a new session each time. One whose opening was cut short is opened on.
@@ -252,6 +265,8 @@ const openSession: Action = async (folder, name, skipped) => {
         argv[argv.length - 1] += `\n\n${settledBefore(folder, now, current).join('\n')}`;
       }
       const labels = labelsOf(now, current, role, session.id, space);
+      // Kept, so that it can be sent again if it is lost.
+      writeFileSync(firstMessageOf(folder, name, role), argv.at(-1)!);
       terminal = herdr.startSession({ folder: worktree, parent, labels, argv });
     }
   } catch (error) {
@@ -269,13 +284,17 @@ const openSession: Action = async (folder, name, skipped) => {
     return;
   }
 
-  await updateState(folder, (now) => {
+  const paused = await updateState(folder, (now) => {
     const current = ticketNamed(now, name);
     current.sessions[role]!.terminal = terminal;
+    current.sessions[role]!.startedAt = new Date().toISOString();
+    // Paused while its session was started.
+    if (now.paused && current.state !== 'stopped') current.sessions[role]!.pause = { pid: null };
     current.untold = current.untold.filter((number) => !told.includes(number));
     // Stopped while its session was started.
     if (current.state === 'stopped') current.interrupt = { pid: null };
     log(now, `${name}: ${agentName[role]} runs in terminal ${terminal}`);
+    return Boolean(now.paused);
   });
   let tab: string | null = null;
   try {
@@ -290,7 +309,85 @@ const openSession: Action = async (folder, name, skipped) => {
     if (marked(current, 'open')) current.job = null;
   });
   say(name, `opened a tab for ${agentName[role]}`);
+  if (paused) await arrive({ ...session, terminal, startedAt: new Date().toISOString() });
 };
+
+export const firstMessageOf = (folder: string, name: string, role: AgentRole) => join(folder, 'sessions', `${name}-${role}.txt`);
+
+/** A session that may have lost its first message. */
+interface Started {
+  /** The name of its worktree, and what its lines begin with. */
+  name: string;
+  said: string;
+  role: AgentRole;
+  agent: string;
+  session: Session;
+  need: () => Need | null;
+  /** The session as it is in a later state. */
+  of: (state: State) => Session;
+}
+
+function startedSessions({ tickets, finals }: State): Started[] {
+  return [
+    ...tickets.flatMap((ticket) =>
+      (Object.keys(ticket.sessions) as AgentRole[]).map((role) => ({
+        name: ticket.name,
+        said: ticket.name,
+        role,
+        agent: agentName[role],
+        session: ticket.sessions[role]!,
+        need: () => needOf(ticket, role),
+        of: (now: State) => ticketNamed(now, ticket.name).sessions[role]!,
+      })),
+    ),
+    ...finals.flatMap((entry) =>
+      entry.session
+        ? [
+            {
+              name: finalNameOf(entry.repo),
+              said: entry.repo,
+              role: 'reviewer' as const,
+              agent: 'its final Reviewer',
+              session: entry.session,
+              need: () => needOfFinal(entry),
+              of: (now: State) => now.finals.find((each) => each.repo === entry.repo)!.session!,
+            },
+          ]
+        : [],
+    ),
+  ];
+}
+
+/**
+ * Sends each session that never got its first message the message again, once. It is claimed before it is sent, so that
+ * two commands do not both do it.
+ */
+async function sendLost(folder: string): Promise<void> {
+  const state = await readState(folder);
+  if (state.paused) return;
+  for (const { name, said, role, agent, session, need: needs, of } of startedSessions(state)) {
+    let need: Need | null = null;
+    try {
+      need = needs();
+    } catch {
+      // "status" says that Herdr cannot be asked.
+    }
+    if (need?.kind !== 'lost' || session.resent) continue;
+    const mark = (resent: boolean) =>
+      updateState(folder, (now) => {
+        const held = of(now);
+        if (Boolean(held.resent) === resent) return false;
+        Object.assign(held, { resent, ...(resent && { sentAt: new Date().toISOString() }) });
+        if (resent) log(now, `${said}: the first message of ${agent} is sent again`);
+        return true;
+      });
+    if (!(await mark(true))) continue;
+    const problem = deliver(session, () => readFileSync(firstMessageOf(folder, name, role), 'utf8'));
+    if (problem) await mark(false);
+    else justSent.add(name);
+    say(said, problem ? `the first message of ${agent} is not sent again, as ${problem}` : `${agent} never got its first message, which is sent again`);
+  }
+}
 
 /** Why the session of a deslop is over without its command, or null while it may still get there. */
 function deslopFailure(terminal: string, startedAt: string): string | null {
@@ -372,9 +469,9 @@ async function checkWorktree(folder: string, state: State, ticket: Ticket) {
     const stopped = await updateState(folder, (now) => {
       const current = ticketNamed(now, ticket.name);
       if (marked(current, 'checks')) current.job!.command = command;
-      return current.state !== 'running';
+      return current.state !== 'running' || Boolean(current.job?.cut);
     });
-    // It was stopped before the command was recorded, so whoever stopped it could not end it.
+    // It was stopped or paused before the command was recorded, so whoever did that could not end it.
     if (stopped) endCommands(command);
   });
   if (!failure) return { failure: null, base, head };
@@ -410,7 +507,8 @@ function mayBeDeslops(folder: string, state: State, ticket: Ticket, failure: Fai
 const dropDeslop = (folder: string, name: string, failure: Failure) =>
   updateState(folder, (now) => {
     const ticket = ticketNamed(now, name);
-    if (!marked(ticket, 'checks') || ticket.state !== 'running' || ticket.step !== 'checks') return false;
+    // Checks that a pause cut short say nothing of deslop.
+    if (!marked(ticket, 'checks') || ticket.job!.cut || ticket.state !== 'running' || ticket.step !== 'checks') return false;
     Object.assign(ticket.deslop!, { outcome: 'dropped', reason: `${failure.reason} with its changes`, again: null });
     // The Reviewer has not read the work without them.
     if (ticket.review) ticket.review.due = true;
@@ -440,8 +538,8 @@ const check: Action = async (folder, name) => {
     say(name, 'ending what is left of the checks that were cut short');
     endCommands(left);
   }
-  // A Blocker may have stopped it since it was claimed.
-  if (ticketNamed(state, name).state !== 'running') {
+  // A Blocker or a pause may have stopped it since it was claimed.
+  if (ticketNamed(state, name).state !== 'running' || ticketNamed(await readState(folder), name).job?.cut) {
     await updateState(folder, (now) => {
       const ticket = ticketNamed(now, name);
       if (marked(ticket, 'checks')) ticket.job = null;
@@ -449,10 +547,14 @@ const check: Action = async (folder, name) => {
     return;
   }
   const { failure, base, head } = await checkWithAndWithoutDeslop(folder, name);
+  const diff = failure ? '' : workspace.diffIdBetween(join(folder, ticketNamed(state, name).repo), base, head!);
   const outcome = await updateState(folder, (now) => {
     const ticket = ticketNamed(now, name);
     if (!marked(ticket, 'checks')) return null;
+    const { cut } = ticket.job!;
     ticket.job = null;
+    // They run again after "resume", and this time takes no fix attempt.
+    if (cut) return 'its checks were cut short by the pause';
     // A result for a Ticket that has moved since, or for commits that are not there any more, moves nothing on.
     if (ticket.state !== 'running' || ticket.step !== 'checks') return null;
     if (head && workspace.headCommit(worktreeOf(folder, name)) !== head) return null;
@@ -463,7 +565,7 @@ const check: Action = async (folder, name) => {
       log(now, `${name}: ${failure.reason}`);
       return failure.reason;
     }
-    ticket.checked = { base, commit: head! };
+    ticket.checked = { base, commit: head!, diff };
     ticket.step = stepAfterChecks(ticket);
     log(now, `${name}: the checks passed on ${head}`);
     return 'the checks passed';
@@ -505,22 +607,6 @@ function messageOf(state: State, ticket: Ticket, file: string): string {
 /** The Tickets whose Implementer this command sent a failure, and may not have started on it yet. */
 const justSent = new Set<string>();
 
-/**
- * Types the message into the session, and says why not when it cannot be. What is typed at a prompt would answer it,
- * which is the user's to do. `message` is made only when it is sent.
- */
-function deliver(terminal: string, message: () => string): string {
-  try {
-    const standing = herdr.standingOf(terminal);
-    if (standing?.how === 'ended') return 'its session has ended';
-    if (standing?.how === 'blocked') return 'its session is at a prompt, which you answer in its tab';
-    herdr.send(terminal, message());
-    return '';
-  } catch (error) {
-    return (error as Error).message;
-  }
-}
-
 /** The findings that are open, as the Implementer is given them. */
 export function writeFindings(folder: string, ticket: Ticket): string {
   const file = join(reportsOf(folder, ticket.name), `to-fix-${ticket.review!.readings}.md`);
@@ -550,7 +636,7 @@ async function sendFindings(folder: string, state: State, ticket: Ticket, skippe
   const { name, review } = ticket;
   const round = review!.rounds + 1;
   const script = join(plugin, 'src/factory.ts');
-  const problem = deliver(ticket.sessions.implementer!.terminal!, () => {
+  const problem = deliver(ticket.sessions.implementer!, () => {
     justSent.add(name);
     return [
       `The factory's script, about your Ticket ${name}: its Reviewer found what must be fixed, Fix round ${round} of ${fixRounds}.`,
@@ -566,6 +652,7 @@ async function sendFindings(folder: string, state: State, ticket: Ticket, skippe
     current.job = null;
     if (problem) return;
     takeRound(current);
+    current.sessions.implementer!.sentAt = new Date().toISOString();
     if (current.state === 'stopped') current.interrupt = { pid: null };
     log(now, `${name}: its findings are sent to its Implementer, as Fix round ${round}`);
   });
@@ -626,20 +713,23 @@ const ask: Action = async (folder, name, skipped) => {
       current.job = null;
       change(current);
     });
-  if (!(await beginReading(folder, name))) {
+  if ((await readState(folder)).paused || !(await beginReading(folder, name))) {
     await release(() => {});
     return;
   }
   const state = await readState(folder);
   const ticket = ticketNamed(state, name);
-  const problem = deliver(ticket.sessions.reviewer!.terminal!, () => {
+  const problem = deliver(ticket.sessions.reviewer!, () => {
     justSent.add(name);
     return readAgain(folder, state, ticket).join('\n');
   });
   if (problem) skipped.add(name);
   await release((current) => {
     if (problem) current.review!.reading = null;
-    else if (current.state === 'stopped') current.interrupt = { pid: null };
+    else {
+      current.sessions.reviewer!.sentAt = new Date().toISOString();
+      if (current.state === 'stopped') current.interrupt = { pid: null };
+    }
   });
   say(name, problem ? `its Reviewer is not asked to read again, as ${problem}. "next" tries again when it is run again.` : 'its Reviewer reads again');
 };
@@ -648,6 +738,14 @@ const ask: Action = async (folder, name, skipped) => {
 export const send: Action = async (folder, name, skipped) => {
   const state = await readState(folder);
   const ticket = ticketNamed(state, name);
+  // A report can be handed over while the Build is paused, and nothing follows from it until "resume".
+  if (state.paused) {
+    await updateState(folder, (now) => {
+      const current = ticketNamed(now, name);
+      if (marked(current, 'send')) current.job = null;
+    });
+    return;
+  }
   if (!ticket.failure && ticket.review?.send && ticket.state === 'running') return sendFindings(folder, state, ticket, skipped);
   // Its report may have come since it was claimed, or a Blocker may have stopped it.
   if (!ticket.failure || ticket.state !== 'running') {
@@ -658,7 +756,7 @@ export const send: Action = async (folder, name, skipped) => {
     return;
   }
   const attempt = ticket.attempts + 1;
-  const problem = deliver(ticket.sessions.implementer!.terminal!, () => {
+  const problem = deliver(ticket.sessions.implementer!, () => {
     const reports = reportsOf(folder, name);
     const file = join(reports, `failure-${attempt}.txt`);
     mkdirSync(reports, { recursive: true });
@@ -673,6 +771,7 @@ export const send: Action = async (folder, name, skipped) => {
     current.job = null;
     if (problem) return;
     takeAttempt(current);
+    current.sessions.implementer!.sentAt = new Date().toISOString();
     // Stopped while it was sent, so it may be working on it.
     if (current.state === 'stopped') current.interrupt = { pid: null };
     log(now, `${name}: its failure is sent to its Implementer, as fix attempt ${attempt}`);
@@ -693,6 +792,12 @@ const raisedBy = ({ ticket: raiser, from }: Blocker, ticket: Ticket) => {
 /** The Blockers that stopped or held the Ticket, which its Implementer has not been told of. */
 const untoldOf = (state: State, ticket: Ticket) => state.blockers.filter((blocker) => ticket.untold.includes(blocker.number));
 
+/** What the Impact check said of the Ticket, if it is the reason it waited. */
+const foundBy = ({ affected }: Blocker, ticket: Ticket) =>
+  affected
+    .filter((each) => each.ticket === ticket.name && each.why === 'impact')
+    .map(({ reason }) => `The Impact check found your work affected: ${reason}`);
+
 /** What became of each of them: its answer and the documents it changed, or that it does not touch the Ticket. */
 function settledFor(folder: string, state: State, ticket: Ticket, documentsChanged: string): string[] {
   return untoldOf(state, ticket).flatMap((blocker) => [
@@ -703,6 +808,7 @@ function settledFor(folder: string, state: State, ticket: Ticket, documentsChang
     ...(blocker.renewsAttempts && blocker.ticket === ticket.name
       ? ['What failed last:', ...blocker.evidence.split(/\r?\n/).slice(-linesSent)]
       : []),
+    ...foundBy(blocker, ticket),
     ...(blocker.settled
       ? [`The user's answer: ${blocker.settled.answer}`]
       : ['A change of the documents was drafted for it, which does not touch your Ticket after all.']),
@@ -755,8 +861,8 @@ const resume: Action = async (folder, name, skipped) => {
       current.job = null;
       change(current);
     });
-  if (ticket.state !== 'running' || ticket.untold.length === 0) return release(() => {});
-  const problem = deliver(ticket.sessions.implementer!.terminal!, () => {
+  if (state.paused || ticket.state !== 'running' || ticket.untold.length === 0) return release(() => {});
+  const problem = deliver(ticket.sessions.implementer!, () => {
     justSent.add(name);
     return goOn(folder, state, ticket).join('\n');
   });
@@ -767,6 +873,10 @@ const resume: Action = async (folder, name, skipped) => {
     current.job = null;
     if (problem) return;
     current.untold = current.untold.filter((number) => !ticket.untold.includes(number));
+    const session = current.sessions.implementer!;
+    session.sentAt = new Date().toISOString();
+    // The answers say what a pause interrupted it in.
+    delete session.pause;
     // The message named the findings.
     takeRound(current);
     if (current.state === 'stopped') current.interrupt = { pid: null };
@@ -782,6 +892,8 @@ function interruptAt(terminal: string): string {
   if (standing?.how === 'blocked' && standing.message === 'trust this folder') {
     return 'it asks whether to trust the folder, which you answer in its tab';
   }
+  // So may a session with no status and no turn, at a question that Herdr does not report.
+  if (standing?.how === 'none' && standing.turn === 0) return 'it has no status, so it may wait at a question, which you answer in its tab';
   if (standing?.how !== 'ended') herdr.interrupt(terminal);
   return '';
 }
@@ -883,16 +995,22 @@ export function tellOrchestrator(orchestrator: string | null, line: string): voi
   }
 }
 
+/** Whether the Ticket has a failure that goes to nobody any more, so that "next" raises a Blocker for it. */
+export const isStuck = (ticket: Ticket) =>
+  ticket.state === 'running' && Boolean(ticket.failure) && !toSend(ticket) && !ticket.merge && !(ticket.job && isAlive(ticket.job.pid));
+
 /**
  * Raises a Blocker in the name of each Ticket whose failure is not sent to its Implementer any more: its fix attempts
  * are used up, or its worktree is not on its branch.
  */
 function raiseStuck(state: State): Blocker[] {
+  // Nothing follows from a failure while the Build is paused.
+  if (state.paused) return [];
   return state.tickets.flatMap((ticket) => {
-    const { failure, job } = ticket;
-    if (ticket.state !== 'running' || !failure || toSend(ticket) || ticket.merge || (job && isAlive(job.pid))) return [];
-    const spent = failure.kind !== 'worktree';
-    const problem = spent ? `${failure.reason}, after ${fixAttempts} fix attempts` : failure.reason;
+    const { failure } = ticket;
+    if (!isStuck(ticket)) return [];
+    const spent = failure!.kind !== 'worktree';
+    const problem = spent ? `${failure!.reason}, after ${fixAttempts} fix attempts` : failure!.reason;
     const options = spent
       ? [
           { title: 'Go on with a hint', text: `The Implementer gets your answer as a hint and ${fixAttempts} new attempts.` },
@@ -910,7 +1028,7 @@ function raiseStuck(state: State): Blocker[] {
       raiseBlocker(state, {
         ticket: ticket.name,
         problem: `${ticket.name}: ${problem}`,
-        evidence: `${failure.reason}\n${failure.output}`,
+        evidence: `${failure!.reason}\n${failure!.output}`,
         inQuestion: [],
         options,
         recommendation: { option: options[0]!.title, why },
@@ -1008,6 +1126,12 @@ const actions: Record<Due['kind'], Action> = {
   merge,
   close: closeSession,
   halt,
+  'carry-on': (folder, name, skipped) =>
+    carryOn(folder, name, () => justSent.add(name), () => skipped.add(name), (text) => say(name, text)),
+  pause: async (folder, name, skipped) => {
+    skipped.add(skipKeys.pause({ name }));
+    for (const line of await interruptPaused(folder, name)) console.log(line);
+  },
 };
 
 /** What an action could not do when it failed in a way that nobody foresaw. */
@@ -1020,6 +1144,8 @@ const couldNot: Record<Due['kind'], string> = {
   send: 'its failure could not be sent',
   resume: 'the answer could not be sent',
   halt: 'its tab could not be interrupted',
+  'carry-on': 'it could not be told to go on',
+  pause: 'it could not be interrupted',
   merge: 'could not be merged',
   close: 'its tab could not be closed',
 };
@@ -1050,8 +1176,40 @@ export async function next(given: string[]): Promise<number> {
   await updateState(folder, (state) => {
     if (!state.build) throw new Refusal('The Build has not started. Start it with "build".');
     state.orchestrator = process.env.HC_TERMINAL_ID ?? state.orchestrator;
+    state.nexts = [...state.nexts.filter(isAlive), process.pid];
   });
+  try {
+    return await doAllDue(folder);
+  } finally {
+    await updateState(folder, (state) => {
+      state.nexts = state.nexts.filter((pid) => pid !== process.pid && isAlive(pid));
+      // What is not due any more is news again when it comes back.
+      const frozen = baselineProblems(folder, state).length > 0;
+      const still = new Set([...dueNow(folder, state).map(nextKey), ...finalsDue(folder, state, frozen, new Set()).map(finalKey)]);
+      state.told = state.told.filter((key) => !key.startsWith('next ') || still.has(key));
+    });
+  }
+}
 
+export const nextKey = ({ kind, ticket }: Due) => `next ${kind} ${ticket.name}`;
+
+/**
+ * Whether a Ticket waits for an Impact check. Asked in the same step that claims a merge, so that no Blocker comes
+ * between the two.
+ */
+const waitsForImpact = (state: State) => (ticket: Ticket) => unreadFor(state.blockers, ticket).length > 0;
+
+/** What a "next" that starts now would do, apart from looking at what is at work. */
+export function dueNow(folder: string, state: State): Due[] {
+  const tickets = structuredClone(state.tickets);
+  settle(tickets);
+  const frozen = baselineProblems(folder, state).length > 0;
+  const found = due(tickets, frozen, new Set(), isAlive, waitsForImpact(state), Boolean(state.paused));
+  return found.filter((each) => each.kind !== 'watch');
+}
+
+async function doAllDue(folder: string): Promise<number> {
+  await sendLost(folder);
   const skipped = new Set<string>();
   const underWay = new Set<Promise<void>>();
   let failed = false;
@@ -1065,9 +1223,9 @@ export async function next(given: string[]): Promise<number> {
         orchestrator = state.orchestrator;
         settle(state.tickets);
         const frozen = baselineProblems(folder, state).length > 0;
-        const found = due(state.tickets, frozen, skipped, isAlive);
+        const found = due(state.tickets, frozen, skipped, isAlive, waitsForImpact(state), Boolean(state.paused));
         found.forEach((each) => claim(state, each));
-        const finals = dueFinals(folder, state, frozen, skipped);
+        const finals = dueFinals(folder, state, frozen, skipped, justSent);
         return { found: found.map(({ kind, ticket }) => ({ kind, name: ticket.name })), finals };
       });
       for (const { number, ticket } of raised) {
@@ -1096,7 +1254,23 @@ export async function next(given: string[]): Promise<number> {
     say(name, `left to another "next" (process ${job.pid}), which ${what}`);
   }
   console.log(ticketReport(folder, state));
+  await printImpactChecks(folder, state);
   return failed ? 1 : 0;
+}
+
+/**
+ * Prints the Impact checks that are due, and notes them as told, so that "news" does not tell of them again. Nothing is
+ * asked while nothing merges: the Build is paused, or a document is not approved as it is.
+ */
+async function printImpactChecks(folder: string, state: State): Promise<void> {
+  if (state.paused || baselineProblems(folder, state).length > 0) return;
+  const lines = writeImpactChecks(folder, state);
+  if (lines.length === 0) return;
+  for (const line of lines) console.log(line);
+  const keys = impactsDue(state).map(({ key }) => key);
+  await updateState(folder, (now) => {
+    now.told = [...new Set([...now.told, ...keys])];
+  });
 }
 
 /** What the command that has a Ticket in hand does with it. */
@@ -1109,6 +1283,7 @@ const doing: Record<Job['kind'], string> = {
   send: 'is sending its failure to its Implementer',
   resume: 'is telling its Implementer the answer',
   merge: 'is merging it',
+  'carry-on': 'is telling its sessions to go on',
   close: 'is closing its tab',
   restart: 'is starting it over',
 };
@@ -1119,6 +1294,7 @@ const indented = (text: string, by: string) => text.split(/\r?\n/).map((line) =>
 function waitsFor(state: State, ticket: Ticket, frozen: boolean): string | null {
   const approvals = 'the documents to be approved as they are';
   if (ticket.state === 'merged') return null;
+  if (state.paused && (ticket.state === 'running' || ticket.state === 'ready')) return 'resume, as the Build is paused';
   if (ticket.state === 'paused' || ticket.state === 'stopped' || ticket.state === 'held') {
     const open = state.blockers.filter((blocker) => unsettled(blocker) && concerns(blocker, ticket.name));
     return `an answer to Blocker ${open.map((blocker) => blocker.number).join(' and ')}`;
@@ -1156,6 +1332,8 @@ function waitsFor(state: State, ticket: Ticket, frozen: boolean): string | null 
     return busy ? 'its Reviewer to be asked' : '"next", to ask its Reviewer to read again';
   }
   if (frozen) return approvals;
+  const reading = impactWaitOf(state.blockers, ticket);
+  if (reading) return reading;
   const before = mergingIn(state.tickets, ticket.repo, isAlive);
   return before && before !== ticket ? `its turn to merge in ${ticket.repo}, after ${before.name}` : 'the merge';
 }
@@ -1193,29 +1371,6 @@ function reviewLines(ticket: Ticket): string[] {
   ];
 }
 
-/** What may need somebody about a session that has not reported. One that is `owed` a turn may still be at "done". */
-export function sessionProblem(terminal: string, owed: boolean, without = 'a report'): string | null {
-  let standing;
-  try {
-    standing = herdr.standingOf(terminal);
-  } catch (error) {
-    return `Herdr could not be asked how it is. ${(error as Error).message}`;
-  }
-  if (!standing) return null;
-  const { how, message } = standing;
-  if (how === 'blocked') {
-    return message === 'trust this folder'
-      ? 'waits for you in its tab: Claude Code asks whether to trust the folder'
-      : `is at a prompt (${message || 'unknown'}), and waits for you in its tab`;
-  }
-  if (how === 'error') return `failed: ${message}`;
-  // One that was just sent a failure has not taken it up yet.
-  if ((how === 'done' || how === 'idle') && owed) return null;
-  if (how === 'idle') return 'was interrupted or has only just started, and goes on when somebody writes in its tab';
-  if (how === 'done') return `finished its turn without ${without}. Read in its tab what it needs`;
-  return `has ended without ${without}`;
-}
-
 /** The Blockers that are open, each with the Ticket that raised it and those that wait for it. */
 function openBlockers({ blockers, tickets }: State): string[] {
   const open = blockers.filter(unsettled);
@@ -1239,10 +1394,12 @@ function openBlockers({ blockers, tickets }: State): string[] {
 export function ticketReport(folder: string, state: State): string {
   const problems = baselineProblems(folder, state);
   const report = problems.length > 0 ? [`Nothing starts or merges:\n${listed(problems)}`] : [];
+  if (state.paused) {
+    report.push(`The Build is paused, since ${state.paused.at}. Nothing starts, is checked, sent or merged until "resume".`);
+  }
   report.push(...openBlockers(state), `Places taken: ${placesTaken(state.tickets)} of ${atOnce}`, 'Tickets:');
   for (const ticket of state.tickets) {
     report.push(`  ${ticket.name}: ${ticket.state}${ticket.step ? `, step ${ticket.step}` : ''}`);
-    const session = ticket.sessions.implementer;
     for (const role of Object.keys(ticket.sessions) as AgentRole[]) {
       const { terminal, closed } = ticket.sessions[role]!;
       if (terminal && !closed) report.push(`    tab: "${tabName(ticket.name, role)}" (terminal ${terminal})`);
@@ -1253,27 +1410,18 @@ export function ticketReport(folder: string, state: State): string {
     const waiting = waitsFor(state, ticket, problems.length > 0);
     if (waiting) report.push(`    waits for: ${waiting}`);
     if (ticket.failure) report.push(indented(ticket.failure.output, '      '));
-    if (ticket.state === 'running' && ticket.step === 'build' && session?.terminal) {
-      const owed = justSent.has(ticket.name) || toSend(ticket) || ticket.untold.length > 0;
-      const problem = sessionProblem(session.terminal, owed);
-      if (problem) report.push(`    session: ${problem}`);
-    }
-    const deslop = ticket.sessions.deslop;
-    if (ticket.state === 'running' && ticket.step === 'deslop' && ticket.deslop?.outcome === null && deslop?.terminal) {
-      const problem = sessionProblem(deslop.terminal, false, '"deslop-done"');
-      if (problem) report.push(`    session: ${problem}`);
-    }
-    const reviewer = ticket.sessions.reviewer;
-    if (ticket.state === 'running' && ticket.step === 'review' && !ticket.review?.judge && reviewer?.terminal) {
-      // One that has not been asked has finished its last turn.
-      const owed = !ticket.review?.reading || justSent.has(ticket.name);
-      const problem = sessionProblem(reviewer.terminal, owed, '"report-review"');
-      if (problem) report.push(`    session: ${problem}`);
+    for (const role of Object.keys(ticket.sessions) as AgentRole[]) {
+      try {
+        const need = needOf(ticket, role, justSent.has(ticket.name));
+        if (need) report.push(`    session: ${need.text}`);
+      } catch (error) {
+        report.push(`    session: Herdr could not be asked how it is. ${(error as Error).message}`);
+      }
     }
     report.push(...deslopLines(ticket).map((line) => `    ${line}`));
     report.push(...reviewLines(ticket).map((line) => indented(line, '    ')));
     if (ticket.report) report.push(`    choices made alone:\n${indented(ticket.report.choices, '      ')}`);
   }
-  report.push(...finalLines(folder, state));
+  report.push(...finalLines(folder, state, justSent));
   return report.join('\n');
 }

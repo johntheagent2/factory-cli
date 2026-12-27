@@ -462,6 +462,9 @@ function scriptDenial({ role, commands }: Session, command: string): Denial | nu
   if (command === 'deslop-done' && role !== 'deslop') {
     return deny('Do not run "deslop-done". It is the command of a Ticket\'s deslop, which the script starts.', own);
   }
+  if (command === 'impact') {
+    return deny('Do not run "impact". The Orchestrator records what the Impact check answers.', own);
+  }
   if (command === 'accept-review' || command === 'escalate-review') {
     return deny(`Do not run "${command}". The Orchestrator judges the findings that are left.`, own);
   }
@@ -474,7 +477,7 @@ function scriptDenial({ role, commands }: Session, command: string): Denial | nu
       own,
     );
   }
-  if (['init', 'open', 'build', 'next', 'draft-amendment', 'propose-amendment', 'reject-amendment', 'send-back'].includes(command)) {
+  if (['init', 'open', 'build', 'next', 'pause', 'resume', 'news', 'draft-amendment', 'propose-amendment', 'reject-amendment', 'send-back'].includes(command)) {
     return deny(`Do not run "${command}". It belongs to the Orchestrator, and whoever runs "next" takes its place.`, own);
   }
   if (/^[$%]/.test(command)) {

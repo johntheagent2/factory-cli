@@ -12,20 +12,21 @@ export const isAffected = (affected: AffectedTicket[], ticket: string) => affect
 export const concerns = (blocker: Blocker, ticket: string) => blocker.ticket === ticket || isAffected(blocker.affected, ticket);
 
 /**
- * The Affected Tickets: those that declare a name in question, those `amended` in their own file, and all that depends
- * on them or on the raiser.
+ * The Affected Tickets: those that declare a name in question, those `amended` in their own file, those the Impact check
+ * `found`, and all that depends on them or on the raiser.
  */
 export function affectedTickets(
   tickets: Pick<Ticket, 'name' | 'dependencies' | 'provides' | 'uses'>[],
   raiser: string,
   inQuestion: string[],
   amended: string[] = [],
+  found: string[] = [],
 ): AffectedTicket[] {
   const named = new Set(inQuestion.map(nameKey));
   const declared = new Set(
     tickets.filter((ticket) => [...ticket.provides, ...ticket.uses].some((name) => named.has(nameKey(name)))).map((ticket) => ticket.name),
   );
-  const reached = new Set([raiser, ...declared, ...amended]);
+  const reached = new Set([raiser, ...declared, ...amended, ...found]);
   for (let before = 0; before !== reached.size; ) {
     before = reached.size;
     for (const ticket of tickets) {
@@ -34,7 +35,22 @@ export function affectedTickets(
   }
   return tickets
     .filter(({ name }) => name !== raiser && reached.has(name))
-    .map(({ name }): AffectedTicket => ({ ticket: name, why: declared.has(name) ? 'declared' : amended.includes(name) ? 'amended' : 'dependent' }));
+    .map(({ name }): AffectedTicket => {
+      const why = declared.has(name) ? 'declared' : amended.includes(name) ? 'amended' : found.includes(name) ? 'impact' : 'dependent';
+      return { ticket: name, why };
+    });
+}
+
+/**
+ * Puts among the Blocker's Affected Tickets those that its names and what the Impact check found now reach, as when the
+ * check finds one, or an Amendment changes the Tickets. None is taken out, so that what the check found is not lost.
+ */
+export function reachFurther(tickets: Ticket[], blocker: Blocker): void {
+  const found = blocker.affected.filter(({ why }) => why === 'impact').map(({ ticket }) => ticket);
+  const now = affectedTickets(tickets, blocker.ticket, blocker.inQuestion, [], found);
+  blocker.affected.push(...now.filter(({ ticket }) => !isAffected(blocker.affected, ticket)));
+  // What it affects without a draft is not let go of with the draft.
+  if (blocker.draft) blocker.draft.added = blocker.draft.added.filter((name) => !isAffected(now, name));
 }
 
 /** The state of a Paused, Stopped, Held or new Ticket while only these Blockers are not settled. */

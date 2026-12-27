@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { blockerFile, builder, built, deslopped, finalReviewer, reviewer } from './builds.ts';
-import { commit, factory, factoryFed, factoryWith, git, ok, stateOf, write, type Herdr } from './support.ts';
+import { commit, factory, factoryFed, factoryWith, git, ok, stateFile, stateOf, write, type Herdr } from './support.ts';
 
 const integration = 'factory/greeting/integration';
 const name = '01-say-hello';
@@ -251,7 +251,108 @@ describe('several repos', () => {
   });
 });
 
+describe('a paused Build', () => {
+  const calls = (fake: Herdr, verb: string, terminal: string) =>
+    fake.calls().filter((call) => call[0] === 'hc' && call[1] === verb && call[2] === terminal);
+
+  it('interrupts the final Reviewer, asks it to read again after "resume", and takes what the user says meanwhile', async () => {
+    const { folder, fake, run, review } = await atFinalReview();
+    const terminal = fake.terminals().at(-1)!.address;
+
+    await run('pause');
+
+    expect(calls(fake, 'interrupt', terminal)).toHaveLength(1);
+    fake.set(terminal, { status: { state: 'idle' } });
+    expect((await review.tryReview()).stderr).toContain('No final review of web is expected');
+    await run('next');
+    expect(calls(fake, 'send', terminal)).toEqual([]);
+    await run('send-back', 'web', 'Wave too.');
+    const opened = fake.terminals().length;
+    await run('next');
+    expect(fake.terminals()).toHaveLength(opened);
+
+    await run('resume');
+    expect(await run('next')).toContain('web: its final Reviewer reads again');
+    expect(calls(fake, 'send', terminal).at(-1)![3]).toContain("about your final review of web: read again.");
+    await review.review();
+    expect(stateOf(folder).finals[0].read).not.toBeNull();
+  });
+
+  it('takes the report of one that could not be interrupted, and the fix Ticket waits', async () => {
+    const { folder, fake, run, review } = await atFinalReview();
+    const terminal = fake.terminals().at(-1)!.address;
+    fake.set(terminal, { status: { state: 'blocked', msg: 'Bash' } });
+
+    expect(await run('pause')).toContain('web: its final Reviewer is not interrupted yet');
+    await review.review({ mustFix: ['No greeting'] });
+    const opened = fake.terminals().length;
+    await run('next');
+
+    expect(calls(fake, 'interrupt', terminal)).toEqual([]);
+    expect(stateOf(folder).tickets[1]).toMatchObject({ name: 'fix_1_web', state: 'ready' });
+    expect(fake.terminals()).toHaveLength(opened);
+  });
+
+  it('starts no final review', async () => {
+    const { folder, fake, run } = await built({ [name]: {} }, { reviews: 'by hand' });
+    await run('next');
+    const implementer = builder(folder, name, fake);
+    implementer.commit('hello.txt', 'hello\n');
+    await implementer.report();
+    await deslopped(folder, fake, name);
+    await run('next');
+    fake.answer('hc run', { code: 1, output: 'no' });
+    await reviewer(folder, name, fake).review();
+    await run('next');
+    fake.answer('hc run', undefined);
+    await run('pause');
+    const opened = fake.terminals().length;
+
+    await run('next');
+    expect(fake.terminals()).toHaveLength(opened);
+    await run('resume');
+    await run('next');
+    expect(fake.terminals()).toHaveLength(opened + 1);
+  });
+});
+
+describe('a final Reviewer whose first message was lost', () => {
+  it('is sent it again by "next"', async () => {
+    const { folder, fake, run } = await atFinalReview();
+    const session = fake.terminals().at(-1)!;
+    fake.set(session.address, { status: { state: 'idle' } });
+    const state = stateOf(folder);
+    state.finals[0].session.startedAt = new Date(Date.now() - 300_000).toISOString();
+    writeFileSync(stateFile(folder), JSON.stringify(state));
+
+    expect(await run('next')).toContain('its final Reviewer never got its first message, which is sent again');
+
+    const sent = fake.calls().filter((call) => call[1] === 'send' && call[2] === session.address);
+    expect(sent.map((call) => call[3])).toEqual([session.argv.at(-1)]);
+  });
+});
+
 describe('a Blocker, and documents that are not approved', () => {
+  it('the Impact check of a fix Ticket is pointed to its own file', async () => {
+    const contracts = ['Greeting'];
+    const setup = await built({ '01-a': { Repo: 'a' }, '02-b': { Repo: 'b' } }, { repos: ['a', 'b'], contracts });
+    const { folder, fake, run } = setup;
+    await run('next');
+    await finish(folder, fake, run, '01-a');
+    await finish(folder, fake, run, '02-b');
+    await finalReviewer(folder, 'a', fake).review({ mustFix: ['No greeting'] });
+    await finalReviewer(folder, 'b', fake).review({ mustFix: ['No wave'] });
+    await run('next');
+    await builder(folder, 'fix_1_a', fake).raise({ inQuestion: contracts });
+
+    const said = await finish(folder, fake, run, 'fix_2_b', 'wave.txt');
+
+    const id = /impact fix_2_b ([0-9a-f]{12}) /.exec(said)![1]!;
+    const asked = readFileSync(join(folder, `reports/fix_2_b/impact-${id}.md`), 'utf8');
+    expect(asked).toContain(`Ticket: ${join(folder, 'reports/fix_2_b/ticket.md')}`);
+    expect(asked).not.toContain('issues');
+  }, 180_000);
+
   it('a fix Ticket can raise one, and its Amendment leaves the fix Ticket where it is', async () => {
     const { folder, fake, run, review } = await atFinalReview();
     await review.review({ mustFix: ['No greeting'] });

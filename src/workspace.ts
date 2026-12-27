@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, rmSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { Refusal } from './refusal.ts';
@@ -253,6 +254,30 @@ export const diffBetween = (clonePath: string, from: string, to: string): Buffer
     ...['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--full-index', '--unified=3'],
     ...['--diff-algorithm=myers', '--src-prefix=a/', '--dst-prefix=b/', from, to],
   ]);
+
+/**
+ * Names the content of a diff, so that two are told apart by what they change: without the line numbers and object ids,
+ * which change as the branch it is against moves. Of a binary file the ids are all there is to tell one content from
+ * another, so they stay. Carried over from the factory.
+ */
+export function diffIdOf(diff: string): string {
+  const normalized = diff
+    .split(/^(?=diff --git )/m)
+    .filter(Boolean)
+    .map((section) => {
+      const binary = /^(Binary files |GIT binary patch)/m.test(section);
+      return section
+        .split('\n')
+        .filter((line) => binary || !line.startsWith('index '))
+        .map((line) => (line.startsWith('@@ ') ? '@@' : line))
+        .join('\n');
+    });
+  return createHash('sha256').update(normalized.join(''), 'latin1').digest('hex');
+}
+
+/** The diff id of what `commit` holds beyond `base`, read byte for byte. */
+export const diffIdBetween = (clonePath: string, base: string, commit: string) =>
+  diffIdOf(diffBetween(clonePath, base, commit).toString('latin1'));
 
 export const commitOf = (clonePath: string, ref: string) => git(clonePath, 'rev-parse', '--verify', `${ref}^{commit}`);
 

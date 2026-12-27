@@ -1,4 +1,4 @@
-import { existsSync, linkSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Refusal } from './refusal.ts';
@@ -59,6 +59,17 @@ export interface Session {
   tab: string | null;
   /** Set once its tab is closed or gone. */
   closed: boolean;
+  /** When its terminal was recorded. */
+  startedAt?: string;
+  /** When the script last typed a message into it. */
+  sentAt?: string;
+  /** Set once its first message was sent again, as it was lost. */
+  resent?: boolean;
+  /**
+   * Set by a pause: an object while the session is still to be interrupted, with the process that is doing that, and
+   * "interrupted" once it was at work and is to be told to go on after "resume".
+   */
+  pause?: { pid: number | null } | 'interrupted';
 }
 
 /** The agents that run in a tab of their own for a Ticket. */
@@ -138,8 +149,10 @@ export interface Running {
 /** A command of the script doing something for a Ticket that another must not do at the same time. */
 export interface Job {
   /** "resume" sends an Implementer the answers to the Blockers that stopped it, and "restart" starts a Ticket over. */
-  kind: 'open' | 'watch' | 'putback' | 'checks' | 'review' | 'send' | 'resume' | 'merge' | 'close' | 'restart';
+  kind: 'open' | 'watch' | 'putback' | 'checks' | 'review' | 'send' | 'resume' | 'carry-on' | 'merge' | 'close' | 'restart';
   pid: number;
+  /** Set on checks that a pause cut short, whose result does not count. */
+  cut?: boolean;
   /** While the checks run: the command of the repo that runs now. It outlives the script when that is ended. */
   command?: Running;
 }
@@ -178,8 +191,11 @@ export interface Ticket {
   attempts: number;
   /** The reason of the failure the Implementer was sent, until its next report. */
   sentBack: string | null;
-  /** The commit whose checks passed, and the commit of the integration branch that is merged into it. */
-  checked: { base: string; commit: string } | null;
+  /**
+   * The commit whose checks passed, the commit of the integration branch that is merged into it, and the id of what the
+   * one holds beyond the other, by which an Impact check is told from that of other content.
+   */
+  checked: { base: string; commit: string; diff: string } | null;
   /** Which commit goes on top of which, recorded before the merge. */
   merge: { onto: string; commit: string } | null;
   /** The numbers of the Blockers that stopped or held it, whose answers its Implementer has not been told. */
@@ -210,11 +226,14 @@ export interface FinalReview {
 
 /**
  * A Ticket that a Blocker affects: it declares a name in question or one the drafted Amendment changes, its own file is
- * changed by that draft, or it depends on such a Ticket.
+ * changed by that draft, the Impact check found it, or it depends on such a Ticket.
  */
 export interface AffectedTicket {
   ticket: string;
-  why: 'declared' | 'amended' | 'dependent';
+  why: 'declared' | 'amended' | 'impact' | 'dependent';
+  /** For one that the Impact check found: what it answered, and what in the diff shows it. */
+  verdict?: 'affected' | 'unclear';
+  reason?: string;
 }
 
 /** A problem that an agent may not settle alone. Its number is its place in the list, from 1. */
@@ -238,6 +257,8 @@ export interface Blocker {
   raisedAt: string;
   /** How it was settled, which leaves it open while null. An Amendment names the documents it changed. */
   settled: { how: 'answer' | 'amendment'; answer: string; at: string; changed?: string[] } | null;
+  /** The diffs that the Impact check found not affected by it, each by its Ticket and id. */
+  cleared?: { ticket: string; diff: string }[];
   /** The Amendment that is being drafted to settle it, in "drafts/blocker-<number>/". */
   draft?: Draft | null;
 }
@@ -257,6 +278,12 @@ export interface State {
   approvals: Approvals;
   /** Set once the Build has started. */
   build: { startedAt: string } | null;
+  /** Set while the whole Build is paused, which is not a state of a Ticket. */
+  paused: { at: string } | null;
+  /** The processes of "next" that run, the process of the "news" that looks, and the news that was told and still holds. */
+  nexts: number[];
+  newsPid: number | null;
+  told: string[];
   /** The terminal of the Orchestrator, which last ran "build" or "next". */
   orchestrator: string | null;
   tickets: Ticket[];
@@ -336,21 +363,33 @@ function holderOf(lock: string): number | null {
 }
 
 /**
- * Removes a lock whose process is gone. Only the holder of a second lock does so, and it looks again first, so that no
- * two processes can remove each other's new lock.
+ * Removes the lock of a process that is `gone`. Only the holder of a second lock does so, and it looks again first, so
+ * that no two processes can remove each other's new lock. The process has to be known as gone before this look: one that
+ * is alive may release the lock and end just after it, and then the lock is another's.
  */
-function breakStale(lock: string): void {
+function breakStale(lock: string, gone: number): void {
   const breaking = `${lock}.break`;
   if (!claim(breaking)) {
     const other = holderOf(breaking);
-    if (other !== null && !isAlive(other)) rmSync(breaking, { force: true });
+    if (other !== null && !isAlive(other) && holderOf(breaking) === other) rmSync(breaking, { force: true });
     return;
   }
   try {
-    const holder = holderOf(lock);
-    if (holder !== null && !isAlive(holder)) rmSync(lock, { force: true });
+    if (holderOf(lock) === gone) rmSync(lock, { force: true });
   } finally {
     rmSync(breaking, { force: true });
+  }
+}
+
+/**
+ * Removes the lock of this process. Windows may answer that the file is busy and delete it all the same, so each try
+ * looks whose lock it is: by then it may be another's.
+ */
+function release(lock: string): void {
+  try {
+    if (readFileSync(lock, 'utf8') === String(process.pid)) unlinkSync(lock);
+  } catch (error) {
+    if (codeOf(error) !== 'ENOENT') throw error;
   }
 }
 
@@ -359,7 +398,7 @@ async function locked<T>(lock: string, waitMs: number, held: string, run: () => 
   const until = Date.now() + waitMs;
   while (!claim(lock)) {
     const holder = holderOf(lock);
-    if (holder !== null && !isAlive(holder)) breakStale(lock);
+    if (holder !== null && !isAlive(holder)) breakStale(lock, holder);
     else if (Date.now() > until) {
       throw new Refusal(
         `${held} is locked by process ${holder}. Run the command again once it ends, or delete ${lock} if it is no command of this script.`,
@@ -370,7 +409,7 @@ async function locked<T>(lock: string, waitMs: number, held: string, run: () => 
   try {
     return await run();
   } finally {
-    await patiently(() => rmSync(lock, { force: true }));
+    await patiently(() => release(lock));
   }
 }
 

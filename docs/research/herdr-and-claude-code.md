@@ -49,6 +49,11 @@ hc run --bg --name <name> --cwd <worktree> \
 
 For a few seconds after the start the status is empty.
 
+Two more, seen on 2026-12-27:
+
+- `turn` counts the turns that ended, an interrupted one included. A session interrupted in its first turn is `idle` with `turn` 1, and one that never got a message is `idle` with `turn` 0.
+- While Claude Code asks whether to trust the report folder ("Adding a new directory: ..."), when it was never started in the Feature folder, the status is null and `turn` 0 as long as the question stands.
+
 ## Interrupting
 
 `hc interrupt` answered `{"key":"esc","outcome":"stopped"}` in about 0.1 s. The running command, a script that wrote a line every second, wrote nothing more. That held for the Bash tool, the PowerShell tool, and a command run by a subagent of the session. Claude Code showed "Interrupted" and no result for the call. The session stayed open and was `idle`.
