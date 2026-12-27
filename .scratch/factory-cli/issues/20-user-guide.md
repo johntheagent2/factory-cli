@@ -10,7 +10,7 @@ The plugin can also be installed once for the user, as the spec says. Until now 
 
 **Blocked by:** 18 (Push what was approved, with the PR text)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Prerequisites: Windows, Herdr, Node, git, Claude Code, and repos with a remote and a test command
 - [ ] The plugin is installed from this repo with Claude Code's own plugin commands, and its skills are then there in every new session without `--plugin-dir`
