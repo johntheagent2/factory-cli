@@ -6,7 +6,7 @@
 
 **Blocked by:** 06 (Build one Ticket from start to merge)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A Ticket starts only when every Ticket it depends on is merged, also one in another repo
 - [ ] At most three Tickets are under way, each counted from build to merge. The next one starts as soon as a place is free
