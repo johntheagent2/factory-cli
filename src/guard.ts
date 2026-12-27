@@ -446,6 +446,9 @@ function scriptDenial({ role, commands }: Session, command: string): Denial | nu
     return deny('Do not run "turn-ended". It is what the hook of a session runs when its turn ends.', 'Run "status" to see the Build.');
   }
   if (role === 'orchestrator') {
+    if (command === 'report-review') {
+      return deny('Do not run "report-review". It is the Reviewer\'s.', 'Wait for it, then run "next".');
+    }
     if (command === 'report-done' || command === 'raise-blocker') {
       return deny(`Do not run "${command}". It is the Implementer's.`, 'Wait for it, then run "next".');
     }
@@ -453,11 +456,17 @@ function scriptDenial({ role, commands }: Session, command: string): Denial | nu
       ? deny('Do not run "deslop-done". It is the command of a Ticket\'s deslop.', 'Wait for it, then run "next".')
       : null;
   }
-  const report = { implementer: '"report-done"', deslop: '"deslop-done"', reviewer: 'your report command' }[role];
+  const report = { implementer: '"report-done"', deslop: '"deslop-done"', reviewer: '"report-review"' }[role];
   const own = `Report with ${report}, and "status" shows the Build.`;
   if (command === 'report-done' && role === 'deslop') return deny('Do not run "report-done". It is the Implementer\'s report.', own);
   if (command === 'deslop-done' && role !== 'deslop') {
     return deny('Do not run "deslop-done". It is the command of a Ticket\'s deslop, which the script starts.', own);
+  }
+  if (command === 'accept-review' || command === 'escalate-review') {
+    return deny(`Do not run "${command}". The Orchestrator judges the findings that are left.`, own);
+  }
+  if (command === 'report-review' && role !== 'reviewer') {
+    return deny('Do not run "report-review". It is the Reviewer\'s.', own);
   }
   if (commands.decisions.includes(command)) {
     return deny(
@@ -471,7 +480,7 @@ function scriptDenial({ role, commands }: Session, command: string): Denial | nu
   if (/^[$%]/.test(command)) {
     return deny(`Do not run the script with the command in a variable (${command}).`, 'Write the command out.');
   }
-  if (role === 'reviewer' && command !== 'status' && command !== 'show' && !command.startsWith('report-')) {
+  if (role === 'reviewer' && !['status', 'show', 'blocker', 'report-review', 'raise-blocker'].includes(command)) {
     return deny(`Do not run "${command}". A Reviewer changes nothing.`, own);
   }
   return null;

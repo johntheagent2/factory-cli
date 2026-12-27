@@ -4,10 +4,10 @@ import { Refusal } from './refusal.ts';
 import { runChecks } from './checks.ts';
 import { createState, findFeatureFolder, isAlive, readState, log, stateName, updateState, type Commands, type DocumentKind, type Repo, type State, type Ticket } from './state.ts';
 import * as workspace from './workspace.ts';
-import { designProblems, knownNames, readBlockerFile, readBreakdown, sectionOf } from './tickets.ts';
+import { designProblems, knownNames, numbered, readBlockerFile, readBreakdown, readReviewFile, sectionOf } from './tickets.ts';
 import { applyBlockers, concerns, raiseBlocker, unsettled } from './blockers.ts';
 import { guardSettings, plugin, reportsOf, worktreeOf } from './sessions.ts';
-import { baselineProblems, commandsOf, halt, listed, standingLine, tellOrchestrator, ticketReport } from './next.ts';
+import { baselineProblems, commandsOf, halt, listed, send, standingLine, tellOrchestrator, ticketReport, writeFindings } from './next.ts';
 import * as herdr from './herdr.ts';
 import {
   approvedFiles,
@@ -16,11 +16,15 @@ import {
   documents,
   filesOf,
   fingerprintOf,
+  fixRounds,
+  openFindings,
+  takeRound,
   isText,
   settle,
   standingOf,
   stepAfter,
   stepAfterReport,
+  stepWhenFailed,
   takeAttempt,
   type File,
 } from './lifecycle.ts';
@@ -440,6 +444,7 @@ function ticketsOf(folder: string, state: State): Ticket[] {
     job: null,
     sessions: {},
     deslop: null,
+    review: null,
     report: null,
     failure: null,
     attempts: 0,
@@ -513,8 +518,12 @@ export async function reportDone([file, ...rest]: string[]): Promise<number> {
     if (workspace.commitsBeyond(worktree, workspace.integrationBranchOf(state.feature)) === 0) {
       throw new Refusal(`${branch} has no commit of your own. Commit your work and report again.`);
     }
-    // A report that answers a failure which was not recorded as sent shows that it arrived.
+    takeAnswers(folder, ticket, readFileSync(path, 'utf8'));
+    // A report that answers a failure which was not recorded as sent shows that it arrived, and so for findings.
     takeAttempt(ticket);
+    takeRound(ticket);
+    // The Reviewer reads whatever was reported after its review began.
+    if (ticket.review) ticket.review.due = true;
     ticket.sentBack = null;
     ticket.report = { path, choices, at: new Date().toISOString() };
     ticket.step = stepAfterReport(ticket);
@@ -526,6 +535,152 @@ export async function reportDone([file, ...rest]: string[]): Promise<number> {
   const comes = step === 'deslop' ? 'Deslop and the checks come' : 'The checks come';
   console.log(`${name}: your report is taken. ${comes} next, which you need not wait for. End your turn.`);
   tellOrchestrator(orchestrator, `${name}: its Implementer reported done. Run "next".`);
+  return 0;
+}
+
+/** Takes what the report says of the findings that are open, and refuses one that leaves one out. */
+function takeAnswers(folder: string, ticket: Ticket, report: string): void {
+  const open = openFindings(ticket);
+  if (open.length === 0) return;
+  const answers = numbered(sectionOf(report, 'Findings') ?? [], ['fixed', 'disputed']);
+  const missing = open.filter((finding) => finding.unanswered && !answers.has(finding.id)).map((finding) => finding.id);
+  if (missing.length > 0) {
+    const file = writeFindings(folder, ticket);
+    throw new Refusal(
+      `The report needs a line in "## Findings" for ${missing.join(' and ')}: "${missing[0]}: fixed, <how>" or "${missing[0]}: disputed, <why>". The findings are in ${file}.`,
+    );
+  }
+  const given = open.flatMap((finding) => (answers.has(finding.id) ? [{ finding, answer: answers.get(finding.id)! }] : []));
+  const fixed = given.filter(({ answer }) => answer.how === 'fixed');
+  if (fixed.length > 0 && workspace.headCommit(worktreeOf(folder, ticket.name)) === ticket.review!.read!.head) {
+    throw new Refusal(
+      `The report says that ${fixed.map(({ finding }) => finding.id).join(' and ')} is fixed, and there is no commit since the review. Commit the fix, or dispute the finding.`,
+    );
+  }
+  for (const { finding, answer } of given) Object.assign(finding, { answer, unanswered: false });
+}
+
+export async function reportReview([file, ...rest]: string[]): Promise<number> {
+  if (!file || rest.length > 0) throw new Refusal('Give the file that holds your review.\nUsage: report-review <file>');
+  const folder = findFeatureFolder(process.cwd());
+  const name = ticketIn(folder, process.cwd(), 'report-review');
+  const worktree = worktreeOf(folder, name);
+  const path = resolve(file);
+
+  const taken = await updateState(folder, (state) => {
+    const ticket = state.tickets.find((each) => each.name === name);
+    if (!ticket) throw new Refusal(`The Build has no Ticket "${name}".`);
+    const { review } = ticket;
+    if (ticket.state !== 'running' || ticket.step !== 'review' || !review?.reading) {
+      const step = ticket.step ? `, at step ${ticket.step}` : '';
+      throw new Refusal(`No review is expected: ${name} is ${ticket.state}${step}. End your turn.`);
+    }
+    checkReportFile(folder, name, path, 'the review');
+    const dirty = workspace.uncommitted(worktree);
+    if (dirty) {
+      throw new Refusal(
+        `The worktree has changes, and a review is of what is committed. You change none of it: tell the user in your tab what is there.\n${dirty}`,
+      );
+    }
+    const head = workspace.headCommit(worktree);
+    if (head !== review.reading.head) {
+      const was = review.reading.head;
+      review.reading.head = head;
+      return { moved: `The worktree moved since your reading began, from ${was} to ${head}. Read what changed, and run this again.` };
+    }
+    const open = openFindings(ticket);
+    const { mustFix, notes, earlier, problems } = readReviewFile(readFileSync(path, 'utf8'), open.map((finding) => finding.id));
+    if (problems.length > 0) throw new Refusal(`The review is not taken:\n${listed(problems)}`);
+
+    const reading = ++review.readings;
+    for (const finding of open) {
+      const { how, text } = earlier.get(finding.id)!;
+      Object.assign(finding, how === 'open' ? { why: text, unanswered: true } : { open: false, why: null });
+    }
+    review.findings.push(
+      ...mustFix.map((found, index) => ({ id: `${reading}.${index + 1}`, ...found, open: true, answer: null, unanswered: true, why: null })),
+    );
+    review.notes.push(...notes);
+    Object.assign(review, { read: { head, at: new Date().toISOString() }, reading: null, due: false });
+    ticket.job = null;
+    const left = openFindings(ticket);
+    log(state, `${name}: reviewed, ${mustFix.length} new to fix, ${left.length} open, ${notes.length} note(s), ${path}`);
+    if (left.length === 0) ticket.step = stepAfter('review');
+    else if (review.rounds < fixRounds) {
+      review.send = writeFindings(folder, ticket);
+      // This command sends them, so that a "next" does not do it too.
+      Object.assign(ticket, { step: stepWhenFailed, job: { kind: 'send', pid: process.pid } });
+    } else review.judge = true;
+    return { left: left.length, send: Boolean(review.send), orchestrator: state.orchestrator };
+  });
+  if ('moved' in taken) throw new Refusal(taken.moved!);
+
+  if (taken.send) {
+    try {
+      await send(folder, name, new Set());
+    } catch (error) {
+      await updateState(folder, (state) => {
+        const ticket = state.tickets.find((each) => each.name === name)!;
+        if (ticket.job?.kind === 'send' && ticket.job.pid === process.pid) ticket.job = null;
+      });
+      console.log(`${name}: its findings could not be sent, and "next" does it. ${(error as Error).message}`);
+    }
+  }
+  console.log(`${name}: your review is taken. End your turn.`);
+  tellOrchestrator(taken.orchestrator, `${name}: its Reviewer reported. Run "next".`);
+  return 0;
+}
+
+/** The Ticket whose findings wait for the Orchestrator. */
+function judged(state: State, name: string): Ticket {
+  const ticket = state.tickets.find((each) => each.name === name);
+  if (!ticket) throw new Refusal(`The Build has no Ticket "${name}".`);
+  if (ticket.state === 'running' && ticket.step === 'review' && ticket.review?.judge) return ticket;
+  throw new Refusal(`No findings of ${name} wait for a judgement. "status" shows what each Ticket waits for.`);
+}
+
+export async function acceptReview([name, given, ...rest]: string[]): Promise<number> {
+  const reason = given?.trim();
+  if (!name || !reason || rest.length > 0) {
+    throw new Refusal('Give the Ticket and why each open finding can stay, in quotes.\nUsage: accept-review <ticket> "<reason>"');
+  }
+  await updateState(findFeatureFolder(process.cwd()), (state) => {
+    const ticket = judged(state, name);
+    const ids = openFindings(ticket).map((finding) => finding.id);
+    for (const finding of openFindings(ticket)) finding.open = false;
+    Object.assign(ticket.review!, { judge: false, accepted: reason });
+    ticket.step = stepAfter('review');
+    log(state, `accept-review ${name}: ${ids.join(', ')} accepted: ${reason}`);
+  });
+  console.log(`${name}: its review is accepted, and it goes on to the merge. Run "next".`);
+  return 0;
+}
+
+export async function escalateReview([name, ...rest]: string[]): Promise<number> {
+  if (!name || rest.length > 0) throw new Refusal('Give the Ticket.\nUsage: escalate-review <ticket>');
+  const folder = findFeatureFolder(process.cwd());
+  const { blocker, stopped } = await updateState(folder, (state) => {
+    const ticket = judged(state, name);
+    const open = openFindings(ticket);
+    ticket.review!.judge = false;
+    const options = [
+      { title: 'Fix as you say', text: 'The Implementer gets your answer and fixes the findings, with two new Fix rounds.' },
+      { title: 'Accept as it is', text: 'The Implementer disputes the findings with your answer, and the Reviewer is told it.' },
+    ];
+    return raise(state, {
+      ticket: name,
+      problem: `${name}: findings are left after ${fixRounds} Fix rounds: ${open.map(({ id, title }) => `${id} ${title}`).join('; ')}`,
+      evidence: readFileSync(writeFindings(folder, ticket), 'utf8').trim(),
+      inQuestion: [],
+      options,
+      recommendation: { option: options[0]!.title, why: 'The Reviewer still holds after two rounds that it must be fixed.' },
+      renewsAttempts: false,
+      renewsRounds: true,
+      from: 'orchestrator',
+    });
+  });
+  await haltAll(folder, stopped);
+  console.log(`${name}: Blocker ${blocker.number} is raised. Show it to the user: blocker ${blocker.number}`);
   return 0;
 }
 
@@ -584,34 +739,16 @@ const approvedText = (folder: string, state: State, kind: DocumentKind, path: st
     .find((file) => file.path === path)!
     .content.toString('utf8');
 
-export async function raiseBlockerCommand([file, ...rest]: string[]): Promise<number> {
-  if (!file || rest.length > 0) throw new Refusal('Give the file that holds the Blocker.\nUsage: raise-blocker <file>');
-  const folder = findFeatureFolder(process.cwd());
-  const name = ticketIn(folder, process.cwd(), 'raise-blocker');
-  const path = resolve(file);
+/** Raises the Blocker, and marks those that it stops as this command's to interrupt, so that a "next" does not do it too. */
+function raise(state: State, raised: Parameters<typeof raiseBlocker>[1]) {
+  const blocker = raiseBlocker(state, raised);
+  const stopped = state.tickets.filter((each) => each.state === 'stopped' && concerns(blocker, each.name));
+  for (const each of stopped) each.interrupt &&= { pid: process.pid };
+  log(state, `${raised.ticket}: raised Blocker ${blocker.number}`);
+  return { blocker, stopped: stopped.map((each) => each.name) };
+}
 
-  const { blocker, stopped, orchestrator } = await updateState(folder, (state) => {
-    const ticket = state.tickets.find((each) => each.name === name);
-    if (!ticket) throw new Refusal(`The Build has no Ticket "${name}".`);
-    if (ticket.state !== 'running' || ticket.step !== 'build') {
-      const step = ticket.step ? `, at step ${ticket.step}` : '';
-      throw new Refusal(`The Ticket is not at work: ${name} is ${ticket.state}${step}. End your turn.`);
-    }
-    checkReportFile(folder, name, path, 'the Blocker');
-    const known = knownNames(
-      approvedText(folder, state, 'spec', 'docs/spec.md'),
-      approvedText(folder, state, 'design', 'docs/design.md'),
-    );
-    const { read, problems } = readBlockerFile(readFileSync(path, 'utf8'), known);
-    if (problems.length > 0) throw new Refusal(`No Blocker is raised:\n${listed(problems)}`);
-    const blocker = raiseBlocker(state, { ...read, ticket: name, renewsAttempts: false });
-    // Those that this command is about to interrupt are its own, so that a "next" does not do it too.
-    const stopped = state.tickets.filter((each) => each.state === 'stopped' && concerns(blocker, each.name));
-    for (const each of stopped) each.interrupt &&= { pid: process.pid };
-    log(state, `${name}: raised Blocker ${blocker.number}`);
-    return { blocker, stopped: stopped.map((each) => each.name), orchestrator: state.orchestrator };
-  });
-
+async function haltAll(folder: string, stopped: string[]): Promise<void> {
   // The Tickets are Stopped by now, so that the guard refuses while their tabs are interrupted.
   for (const each of stopped) {
     try {
@@ -625,7 +762,38 @@ export async function raiseBlockerCommand([file, ...rest]: string[]): Promise<nu
       console.log(`${each}: could not be halted, and "next" does it. ${(error as Error).message}`);
     }
   }
-  tellOrchestrator(orchestrator, `${name}: its Implementer raised Blocker ${blocker.number}. Run "next".`);
+}
+
+export async function raiseBlockerCommand([file, ...rest]: string[]): Promise<number> {
+  if (!file || rest.length > 0) throw new Refusal('Give the file that holds the Blocker.\nUsage: raise-blocker <file>');
+  const folder = findFeatureFolder(process.cwd());
+  const name = ticketIn(folder, process.cwd(), 'raise-blocker');
+  const path = resolve(file);
+
+  const { blocker, stopped, reviewing, orchestrator } = await updateState(folder, (state) => {
+    const ticket = state.tickets.find((each) => each.name === name);
+    if (!ticket) throw new Refusal(`The Build has no Ticket "${name}".`);
+    // At review the Reviewer is at work, and before that the Implementer.
+    const reviewing = ticket.step === 'review' && Boolean(ticket.review?.reading);
+    const caller = process.env.FACTORY_ROLE;
+    const atWork = reviewing ? caller !== 'implementer' : ticket.step === 'build' && caller !== 'reviewer';
+    if (ticket.state !== 'running' || !atWork) {
+      const step = ticket.step ? `, at step ${ticket.step}` : '';
+      throw new Refusal(`The Ticket is not at work: ${name} is ${ticket.state}${step}. End your turn.`);
+    }
+    checkReportFile(folder, name, path, 'the Blocker');
+    const known = knownNames(
+      approvedText(folder, state, 'spec', 'docs/spec.md'),
+      approvedText(folder, state, 'design', 'docs/design.md'),
+    );
+    const { read, problems } = readBlockerFile(readFileSync(path, 'utf8'), known);
+    if (problems.length > 0) throw new Refusal(`No Blocker is raised:\n${listed(problems)}`);
+    const raised = raise(state, { ...read, ticket: name, renewsAttempts: false, ...(reviewing && { from: 'reviewer' as const }) });
+    return { ...raised, reviewing, orchestrator: state.orchestrator };
+  });
+
+  await haltAll(folder, stopped);
+  tellOrchestrator(orchestrator, `${name}: its ${reviewing ? 'Reviewer' : 'Implementer'} raised Blocker ${blocker.number}. Run "next".`);
   console.log(
     `${name}: Blocker ${blocker.number} is raised, and your Ticket is Paused. End your turn now. You are told the answer and go on then.`,
   );
@@ -643,6 +811,12 @@ export async function answer([number, given, ...rest]: string[]): Promise<number
     blocker.settled = { how: 'answer', answer: text, at: new Date().toISOString() };
     if (blocker.renewsAttempts) {
       Object.assign(state.tickets.find((each) => each.name === blocker.ticket)!, { attempts: 0, sentBack: null });
+    }
+    if (blocker.renewsRounds) {
+      const { review } = state.tickets.find((each) => each.name === blocker.ticket)!;
+      // What was disputed is to be answered again, as the user has decided.
+      review!.rounds = 0;
+      for (const finding of review!.findings) finding.unanswered = true;
     }
     applyBlockers(state);
     settle(state.tickets);

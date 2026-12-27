@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
-import { builder, built, checksOf, deslopper } from './builds.ts';
+import { builder, built, checksOf, deslopper, reviewer } from './builds.ts';
 import { commit, factory, factoryFed, factoryWith, git, startFactoryWith, stateFile, stateOf, write, type Herdr } from './support.ts';
 
 const plugin = resolve(import.meta.dirname, '..');
@@ -410,8 +410,10 @@ describe('a Blocker that stops a Ticket with deslop', () => {
       await running;
     } else {
       // With a changed Spec nothing merges.
+      // Its review is handed over before the Spec is changed, as no Reviewer is asked after that.
+      await factoryWith(fake.env, folder, 'next');
       write(folder, 'docs/spec.md', `${spec}\nMore.\n`);
-      await run('next');
+      await reviewer(folder, name, fake).review();
       await raise();
       write(folder, 'docs/spec.md', spec);
     }

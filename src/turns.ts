@@ -10,6 +10,7 @@ import * as herdr from './herdr.ts';
 const waits = {
   implementer: { step: 'build', told: 'its Implementer ended its turn without a report, so the user may be needed in its tab' },
   deslop: { step: 'deslop', told: 'its deslop ended its turn without "deslop-done"' },
+  reviewer: { step: 'review', told: 'its Reviewer ended its turn without "report-review"' },
 };
 
 export async function turnEnded(
@@ -20,7 +21,7 @@ export async function turnEnded(
     const session = Object.hasOwn(waits, role) ? waits[role as keyof typeof waits] : undefined;
     const state = await readState(findFeatureFolder(String(folder)));
     const ticket = state.tickets.find((each) => each.name === name);
-    const over = role === 'deslop' && ticket?.deslop?.outcome !== null;
+    const over = (role === 'deslop' && ticket?.deslop?.outcome !== null) || (role === 'reviewer' && !ticket?.review?.reading);
     if (session && ticket?.state === 'running' && ticket.step === session.step && !over && state.orchestrator) {
       herdr.send(state.orchestrator, `${name}: ${session.told}. Run "next".`);
     }

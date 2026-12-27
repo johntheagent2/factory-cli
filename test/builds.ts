@@ -2,7 +2,7 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { approve, design, spec, ticket } from './documents.ts';
-import { commit, factoryWith, herdr, ok, repo, tempDir, write, type Herdr } from './support.ts';
+import { commit, factoryWith, herdr, ok, repo, stateOf, tempDir, write, type Herdr } from './support.ts';
 
 /**
  * The repo's command. It adds the worktree it ran in to "ran.log" beside the Feature folder, waits while the file
@@ -40,6 +40,11 @@ interface Options {
   repos?: string[];
   /** Contracts of the design that exist already, so that any Ticket may use them. */
   contracts?: string[];
+  /**
+   * By default "run" plays each Reviewer that a "next" asks to read, who finds nothing, and runs "next" again, so that
+   * tests of other things need not know of the review. "by hand" leaves that to the test.
+   */
+  reviews?: 'by hand';
 }
 
 /** A Feature with its repos, these Tickets, and everything approved and proven unless told otherwise. */
@@ -65,10 +70,23 @@ export async function approvedFeature(tickets: Record<string, Record<string, str
 export async function built(tickets: Record<string, Record<string, string>>, options: Options = {}) {
   const { folder, work } = await approvedFeature(tickets, options);
   const fake = herdr();
-  const run = async (...args: string[]) => {
+  const once = async (...args: string[]) => {
     const { code, stdout, stderr } = await factoryWith(fake.env, folder, ...args);
     if (code !== 0) throw new Error(`factory ${args.join(' ')} exited ${code}\n${stdout}\n${stderr}`);
     return stdout;
+  };
+  const run = async (...args: string[]) => {
+    let output = await once(...args);
+    while (args[0] === 'next' && options.reviews !== 'by hand') {
+      const reading = stateOf(folder).tickets.filter(
+        (ticket: { state: string; job: unknown; review: { reading: unknown } | null }) =>
+          ticket.state === 'running' && !ticket.job && ticket.review?.reading,
+      );
+      if (reading.length === 0) break;
+      for (const { name } of reading) await reviewer(folder, name, fake).review();
+      output += await once(...args);
+    }
+    return output;
   };
   await run('build');
   return { folder, work, fake, run };
@@ -145,4 +163,32 @@ export async function deslopped(folder: string, fake: Herdr, ...names: string[])
   const { code, stderr } = await factoryWith(fake.env, folder, 'next');
   if (code !== 0) throw new Error(`next exited ${code}\n${stderr}`);
   for (const name of names) await deslopper(folder, name, fake).done();
+}
+
+/** The file of a review as a Reviewer writes it: the findings that must be fixed, the notes and the earlier ones. */
+export function reviewFile({ mustFix = [] as string[], notes = [] as string[], earlier = [] as string[] } = {}) {
+  const titled = (titles: string[]) => titles.map((title) => `### ${title}\n\nIn hello.txt: ${title}.\n`).join('\n') || 'None';
+  const before = earlier.length > 0 ? `\n## Earlier findings\n\n${earlier.join('\n')}\n` : '';
+  return `## Must fix\n\n${titled(mustFix)}\n\n## Notes\n\n${titled(notes)}\n${before}`;
+}
+
+/** Plays the Reviewer of a Ticket. */
+export function reviewer(folder: string, name: string, fake: Herdr) {
+  const worktree = join(folder, 'worktrees', name);
+  const reports = join(folder, 'reports', name);
+  const file = join(reports, 'review.md');
+  return {
+    worktree,
+    reports,
+    /** Writes the file and runs "report-review" in the worktree, without failing on a refusal. */
+    async tryReview(given: Parameters<typeof reviewFile>[0] | string = {}) {
+      write(reports, 'review.md', typeof given === 'string' ? given : reviewFile(given));
+      return factoryWith({ ...fake.env, HC_TERMINAL_ID: 't103' }, worktree, 'report-review', file);
+    },
+    async review(given: Parameters<typeof reviewFile>[0] = {}) {
+      const { code, stdout, stderr } = await this.tryReview(given);
+      if (code !== 0) throw new Error(`report-review exited ${code}\n${stderr}`);
+      return stdout;
+    },
+  };
 }

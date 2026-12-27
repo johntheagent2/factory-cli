@@ -119,8 +119,8 @@ describe('raising a Blocker', () => {
     await run('next');
     await run('next');
     expect(statesOf(folder)).toEqual({ '01-a': 'paused', '02-b': 'held', '03-c': 'stopped', '04-d': 'merged' });
-    // Three Implementers and the deslop of "04-d".
-    expect(fake.calls().filter((call) => call[1] === 'run')).toHaveLength(4);
+    // Three Implementers, and the deslop and Reviewer of "04-d".
+    expect(fake.calls().filter((call) => call[1] === 'run')).toHaveLength(5);
     for (const name of ['01-a', '03-c']) expect(sentTo(fake, terminalOf(folder, name))).toEqual([]);
   });
 
@@ -335,6 +335,8 @@ describe('several Blockers', () => {
     expect(statesOf(folder)['03-c']).toBe('held');
     await run('answer', '2', 'Second answer');
     await report(folder, fake, '04-d');
+    // The Reviewer of 04-d is there before no tab can be opened.
+    await factoryWith(fake.env, folder, 'next');
 
     // Merges 04-d, on which it depends. No tab can be opened for it yet.
     fake.answer('hc run', { code: 1, output: 'not now' });

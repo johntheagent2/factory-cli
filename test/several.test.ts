@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
-import { builder, built, checksOf, deslopped } from './builds.ts';
+import { builder, built, checksOf, deslopped, reviewer } from './builds.ts';
 import { factoryWith, git, stateOf, write, type Herdr } from './support.ts';
 
 const integration = 'factory/greeting/integration';
@@ -90,8 +90,12 @@ describe('three Tickets at once', () => {
   it('fills a free place and merges another Ticket while the checks of one run', async () => {
     const { folder, fake, run } = await built({ '01-a': {}, '02-b': {}, '03-c': {}, '04-d': {} });
     await run('next');
-    await report(folder, fake, '01-a', '02-b');
+    // 02-b is at its review while 01-a comes to its checks.
+    await report(folder, fake, '02-b');
+    await factoryWith(fake.env, folder, 'next');
+    await report(folder, fake, '01-a');
     hold(folder, '01-a');
+    await reviewer(folder, '02-b', fake).review();
 
     const running = run('next');
     await until(() => ticketOf(folder, '04-d').sessions.implementer?.tab);
@@ -230,6 +234,8 @@ describe('an unexpected error', () => {
     const { folder, fake, run } = await built({ '01-a': {}, '02-b': { Repo: 'api' } }, { repos: ['web', 'api'] });
     await run('next');
     await report(folder, fake, '01-a', '02-b');
+    await factoryWith(fake.env, folder, 'next');
+    for (const name of ['01-a', '02-b']) await reviewer(folder, name, fake).review();
     // The lock a git that was ended leaves behind.
     const lock = join(folder, `web/.git/refs/heads/${integration}.lock`);
     writeFileSync(lock, '');

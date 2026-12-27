@@ -62,7 +62,7 @@ export interface Session {
 }
 
 /** The agents that run in a tab of their own for a Ticket. */
-export type AgentRole = 'implementer' | 'deslop';
+export type AgentRole = 'implementer' | 'deslop' | 'reviewer';
 
 /** The deslop of a Ticket's work, from the moment its session is started. */
 export interface Deslop {
@@ -90,6 +90,43 @@ export interface Deslop {
   again: boolean | null;
 }
 
+/** What a Reviewer said must be fixed. */
+export interface Finding {
+  /** The reading that found it and its place there, such as "1.2". */
+  id: string;
+  title: string;
+  text: string;
+  open: boolean;
+  /** What the Implementer said of it last. */
+  answer: { how: 'fixed' | 'disputed'; text: string } | null;
+  /** The Implementer's next report has to answer it: set by each reading, and by the answer to an escalation. */
+  unanswered: boolean;
+  /** Why the Reviewer holds it open, from a later reading. */
+  why: string | null;
+}
+
+/** The review of a Ticket, from the start of its first reading. */
+export interface Review {
+  /** Set while the Reviewer reads: the commit that was checked out when the reading began. */
+  reading: { head: string } | null;
+  /** The last reading that was handed over. */
+  read: { head: string; at: string } | null;
+  /** How many were handed over. */
+  readings: number;
+  /** The work may have changed since the last reading that was handed over, so the Reviewer reads after the checks. */
+  due: boolean;
+  findings: Finding[];
+  notes: { title: string; text: string }[];
+  /** How many times findings were sent to the Implementer. */
+  rounds: number;
+  /** The file with the findings that are to be sent, until they reach the Implementer. */
+  send: string | null;
+  /** Findings are left after the last Fix round, and the Orchestrator has to judge them. */
+  judge: boolean;
+  /** The reason with which the Orchestrator accepted what was left. */
+  accepted: string | null;
+}
+
 /** The process of a command of a repo that is running, and the times between which it was started. */
 export interface Running {
   pid: number;
@@ -101,7 +138,7 @@ export interface Running {
 /** A command of the script doing something for a Ticket that another must not do at the same time. */
 export interface Job {
   /** "resume" sends an Implementer the answers to the Blockers that stopped it. */
-  kind: 'open' | 'watch' | 'putback' | 'checks' | 'send' | 'resume' | 'merge' | 'close';
+  kind: 'open' | 'watch' | 'putback' | 'checks' | 'review' | 'send' | 'resume' | 'merge' | 'close';
   pid: number;
   /** While the checks run: the command of the repo that runs now. It outlives the script when that is ended. */
   command?: Running;
@@ -131,6 +168,8 @@ export interface Ticket {
   sessions: Partial<Record<AgentRole, Session>>;
   /** Null until its session is started, and again when it is to run again. */
   deslop: Deslop | null;
+  /** Null until its first reading has begun. */
+  review: Review | null;
   /** What the Implementer handed over. */
   report: { path: string; choices: string; at: string } | null;
   /** What failed, until it is sent to the Implementer. It stays when it is not to be sent. */
@@ -169,6 +208,10 @@ export interface Blocker {
   affected: AffectedTicket[];
   /** Set on the one that the script raises after the last fix attempt, whose answer gives the attempts anew. */
   renewsAttempts: boolean;
+  /** Set on the one raised over the findings that are left, whose answer gives the Fix rounds anew. */
+  renewsRounds?: boolean;
+  /** Who raised it, when that was not the Ticket's Implementer or the script. */
+  from?: 'reviewer' | 'orchestrator';
   raisedAt: string;
   /** How it was settled, which leaves it open while null. An Amendment will be a second way. */
   settled: { how: 'answer'; answer: string; at: string } | null;

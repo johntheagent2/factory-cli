@@ -18,7 +18,7 @@ To try it in one session: `claude --plugin-dir <this folder>`.
 | `/factory:goldfish [spec \| design \| breakdown]` | Has a document reviewed by agents that never saw the conversation, and shows you what was done with each finding |
 | `/factory:build` | Makes your session the Orchestrator: it starts the Build, keeps it going and tells you what waits for you |
 
-All but `init` are typed in the Feature folder. `grill-with-docs` runs on `/factory:grilling` and `/factory:domain-modeling`, and `/factory:research` reads up on a question and keeps its notes in `docs/research/`. `design` uses `/factory:codebase-design`, `/factory:archify` for the diagrams and `/factory:humanizer`.
+All but `init` are typed in the Feature folder. `grill-with-docs` runs on `/factory:grilling` and `/factory:domain-modeling`, and `/factory:research` reads up on a question and keeps its notes in `docs/research/`. A Reviewer uses `/factory:code-review`. `design` uses `/factory:codebase-design`, `/factory:archify` for the diagrams and `/factory:humanizer`.
 
 ## Design and Tickets
 
@@ -101,7 +101,10 @@ It does nothing while `skills/` or `upstream/` have uncommitted changes, when an
 | `report-done <file>` | The Implementer's, run in its worktree: hands over the report in its report folder |
 | `deslop-done` | The deslop's, run in its worktree: hands over its commits |
 | `turn-ended <role> <ticket> --in <folder>` | The `Stop` hook's of a session in a tab: tells the Orchestrator that its turn ended without handing over |
-| `raise-blocker <file>` | The Implementer's, run in its worktree: raises the Blocker described in a file of its report folder |
+| `raise-blocker <file>` | The Implementer's at build and the Reviewer's at review, run in the worktree: raises the Blocker described in a file of its report folder |
+| `report-review <file>` | The Reviewer's, run in the worktree: hands over its findings |
+| `accept-review <ticket> "<reason>"` | The Orchestrator's: accepts the findings that are left after two Fix rounds |
+| `escalate-review <ticket>` | The Orchestrator's: raises a Blocker over those findings |
 | `blocker <number>` | Prints one Blocker in full |
 | `answer <number> "<the answer>"` | Your answer to a Blocker |
 | `guard <role> [<ticket>] --in <folder>` | The hook's: reads a tool call on its input and refuses what the role must not do |
@@ -130,7 +133,8 @@ A Ticket is `waiting` for its dependencies, `ready`, `running`, `paused`, `stopp
 | build | `next` makes the worktree `worktrees/<ticket>` on the branch `factory/<name>/<ticket>`, from the integration branch, and opens a tab with an Implementer in it. It builds and runs `report-done` |
 | deslop | `next` opens a tab named `<ticket> deslop` in the same worktree, with a fresh agent that removes AI slop from the Ticket's diff. It commits and runs `deslop-done`. See [Deslop](#deslop) |
 | checks | `next` merges the integration branch into the Ticket's branch, in its worktree, and runs install, typecheck and test there. What fails goes back to the Implementer, and the Ticket to build |
-| merge | `next` puts a merge commit on the integration branch, without checking it out, if that branch is still the commit the checks ran on. Otherwise the checks run again. Then it closes the tab. The worktree stays |
+| review | `next` opens a tab named `<ticket> reviewer` in the same worktree, with a Reviewer who reads the Ticket's diff and runs `report-review`. See [Review](#review) |
+| merge | `next` puts a merge commit on the integration branch, without checking it out, if that branch is still the commit the checks ran on. Otherwise the checks run again. Then it closes the tabs. The worktree stays |
 
 - **A Ticket starts when every Ticket it depends on is merged**, also one of another repo. The Implementer is told that repo's clone and integration branch, and reads there with `git show <branch>:<file>` and `git grep <text> <branch>`, as the clone has its main branch checked out.
 - **At most three Tickets are under way**, each from build to merge. The next starts as soon as a place is free. `status` says how many places are taken, and of a ready Ticket that it waits for one.
@@ -159,6 +163,19 @@ A Ticket is `waiting` for its dependencies, `ready`, `running`, `paused`, `stopp
 - **A Blocker that stops a Ticket at deslop** interrupts the deslop's tab as well as the Implementer's, closes it, puts the worktree back to before deslop and forgets it, so that it runs again after the next report. While the tab cannot be closed, the Implementer is not told to go on, also after your answer. `deslop-done` is refused.
 - **A Ticket that goes on after a Blocker is deslopped again**, also when its deslop was done and the Ticket was stopped at checks or merge, as the Implementer changes its work after the answer. Commits that were kept stay in the branch.
 
+## Review
+
+- **The Reviewer** has `agents/reviewer.md` (Opus, high effort) and the pinned `code-review`, which runs two subagents: one for the repo's standards, one for the Spec. It can write in its report folder only. Its first message holds pointers: the diff against the integration branch, the approved Spec, design and Ticket, the Implementer's report, the settled Blockers that concern the Ticket, the report folder and the command to report with. The tab stays until the Ticket is merged.
+- **It also looks for Breaking Changes and Default Changes that the design does not list**, and raises a Blocker for one. What the design, the Spec or a settled Blocker decided is no finding.
+- **`report-review <file>`** takes a file of the report folder with `## Must fix` and `## Notes`, each with a `### <title>` and its text for each finding, or "None". The first kind are numbered by reading: 1.1, 1.2, 2.1. From the second reading on, `## Earlier findings` has a line for each that was open: `1.1: settled, <why>` or `1.1: open, <why>`. It is refused when one is missing, when the worktree has changes, and when its head moved since the reading began, in which case the reading goes on from the new head.
+- **What must be fixed goes to the Implementer** in the same command, as a file `reports/<ticket>/to-fix-<reading>.md` and what to do. It is sent as a failure is: never at a prompt, and when it cannot be sent, `next` does it. The Ticket goes back to build, and no fix attempt is taken.
+- **The next report answers each** in `## Findings`: `1.1: fixed, <how>` or `1.1: disputed, <why>`. `report-done` refuses a report that leaves one out, and one that says "fixed" without a commit since the reading. When all are disputed, no commit is needed.
+- **Notes only, or nothing,** and the Ticket goes on to merge. Notes are not sent; `status` shows them.
+- **The same Reviewer reads again** whenever a report came after its review began, whatever it was for, and when deslop's commits were dropped. The checks run first. It does not when the script only merged the integration branch again and the checks passed. A worktree that is not as it was checked goes back to the checks before the Reviewer is asked.
+- **Two Fix rounds.** A round is one sending of findings with the reading that follows. When findings are left after the second, nothing is sent, the Ticket keeps its place, and `next` and `status` show them with the Implementer's answers and the Reviewer's reasons. The Orchestrator then runs `accept-review <ticket> "<reason>"`, which is logged and shown and lets the Ticket merge, or `escalate-review <ticket>`, which raises a Blocker in the Ticket's name with the options "Fix as you say" and "Accept as it is". Its answer gives two new Fix rounds, goes to the Implementer, and the Reviewer is told it.
+- **A Blocker** that pauses or stops a Ticket at review ends the reading, which does not count, and interrupts the Reviewer's tab of a stopped one. After the answer the Ticket goes on at build.
+- **While a document is not approved as it is,** no Reviewer is asked.
+
 ## Fix attempts
 
 - **A Ticket has three**, over checks and conflicts together. The count is in the state, so a new Orchestrator goes on with it. Only a failure that was sent takes one: a check that was cut short, or that ran again because the integration branch moved, takes none unless it fails.
@@ -169,7 +186,7 @@ A Ticket is `waiting` for its dependencies, `ready`, `running`, `paused`, `stopp
 
 ## Blockers
 
-An Implementer that finds a problem it may not settle writes a file with the sections `## Problem`, `## Evidence`, `## In question` (Contracts and stories such as `Story 12`, or `None`), `## Options` (two or three `###` headings, each with its text) and `## Recommendation` (the heading of one option, then why) and runs `raise-blocker`. It is refused, with all that is wrong, for a missing section or an unknown name, and when the Ticket is not at work. Uncommitted work is fine.
+An Implementer that finds a problem it may not settle writes a file with the sections `## Problem`, `## Evidence`, `## In question` (Contracts and stories such as `Story 12`, or `None`), `## Options` (two or three `###` headings, each with its text) and `## Recommendation` (the heading of one option, then why) and runs `raise-blocker`, and so does a Reviewer (see [Review](#review)). It is refused, with all that is wrong, for a missing section or an unknown name, and when the Ticket is not at work. Uncommitted work is fine.
 
 - **Who is affected:** the Tickets that provide or use a name in question, and everything that depends on them or on the raiser, at any depth, also through merged Tickets.
 - **In one write** the raiser is `paused`, every affected Ticket that had begun is `stopped`, and every one not started is `held`. Then the tabs of the stopped ones are interrupted and their checks ended. A check that was ended moves nothing on and takes no fix attempt. A merge that has begun completes. What Herdr refuses is told and recorded, and a later `next` does it. A tab that asks whether to trust the folder is not interrupted until you have answered.
@@ -186,7 +203,7 @@ A process is out of reach when the one that started it had ended already, such a
 
 ## The sessions in tabs
 
-An Implementer is a Claude session in a tab named after its Ticket, which takes no focus. `agents/implementer.md` gives its model, effort, tools and instructions. Its first message holds only pointers: the approved Spec, design and Ticket, the repo's commands, its report folder and the command to report with. It gets the plugin and the instructions of its repo, and nothing of your own setup, and so does deslop:
+An Implementer is a Claude session in a tab named after its Ticket, which takes no focus. `agents/implementer.md` gives its model, effort, tools and instructions. Its first message holds only pointers: the approved Spec, design and Ticket, the repo's commands, its report folder and the command to report with. It gets the plugin and the instructions of its repo, and nothing of your own setup, and so do deslop and the Reviewer:
 
 | | |
 |---|---|
@@ -204,12 +221,14 @@ What the command line and the settings cannot do, unlike the factory: the sessio
 | Every role | `turn-ended`, a push in any form (`git push`, `send-pack`, `subtree push`, an alias for it), any `gh`, naming `GIT_ALLOW_PROTOCOL` in a command, and changing the state file or its lock, by an edit or a shell command. Reading it is fine |
 | Every role but the Orchestrator | The decisions (`approve`, `confirm-repo`, `answer`), `init`, `open`, `build` and `next`, worktree tools and `RemoteTrigger`. While the Ticket is paused or stopped: every tool but `Read`, `Glob` and `Grep` |
 | Every role but `deslop` | `deslop-done` |
+| Every role but `reviewer` | `report-review` |
+| Every role but `orchestrator` | `accept-review`, `escalate-review` |
 | `deslop` | `report-done` |
 | `orchestrator` | `report-done` and `raise-blocker`. Edits, writing commands and git commands that change something, in the clones, the worktrees, `sessions/` and `.claude/` of the Feature folder. `.claude/` holds its guard and your "ask" rules: it may read them, and you change them by hand |
 | `implementer`, `deslop` | Edits outside the worktree and the Ticket's report folder. Shell commands that write and name a place outside them, `git` or `cd` elsewhere, and naming the rest of the Feature folder in anything but a command that reads |
-| `reviewer` | Edits outside the report folder. Redirections and writing programs that go elsewhere, `--write` and `--fix`, code that writes, git commands other than those that read, and script commands other than `status`, `show` and `report-…` |
+| `reviewer` | Edits outside the report folder. Redirections and writing programs that go elsewhere, `--write` and `--fix`, code that writes, git commands other than those that read, and script commands other than `status`, `show`, `blocker`, `report-review` and `raise-blocker` |
 
-The Orchestrator's decisions stay under the "ask" rule: the guard says nothing about them there. `reviewer` has rules but no session yet.
+The Orchestrator's decisions stay under the "ask" rule: the guard says nothing about them there.
 
 - **It fails closed.** A call or a role it cannot read is refused (exit code 2), and the hook is set to `onFailure: "block"`, so a hook that cannot start, crashes or takes more than 30 seconds blocks the call. That needs Claude Code 2.1.295 or later. The settings name Node and the plugin by their full paths: if either moves, every call is refused until the path is right again.
 - **Text is not a command.** Quoted words, heredocs, here-strings, comments and git's messages may mention a push or hold a `>`. A file's content is never looked at.
@@ -280,4 +299,4 @@ npm run typecheck
 npm test
 ```
 
-Tests run the script as a process, with temporary folders and local bare repos as remotes (`test/support.ts`). They use neither the network nor your git config. The one exception is `test/skills.test.ts`, which reads the plugin's own skills and agents. Herdr's programs are faked: with `FACTORY_HERDR` set, the script runs `node <that file> <hc|herdr-app> <args...>` instead, and every test sets it. `test/herdr-stand-in.mjs` keeps the terminals and tabs that are opened, so a test says only what is special about them. `test/builds.ts` makes a Feature of one or more repos that is ready to build and plays its Implementers. `npx vitest run --shard=1/2` and `--shard=2/2`, run at the same time, make the suite quicker.
+Tests run the script as a process, with temporary folders and local bare repos as remotes (`test/support.ts`). They use neither the network nor your git config. The one exception is `test/skills.test.ts`, which reads the plugin's own skills and agents. Herdr's programs are faked: with `FACTORY_HERDR` set, the script runs `node <that file> <hc|herdr-app> <args...>` instead, and every test sets it. `test/herdr-stand-in.mjs` keeps the terminals and tabs that are opened, so a test says only what is special about them. `test/builds.ts` makes a Feature of one or more repos that is ready to build and plays its Implementers and Reviewers. `npx vitest run --shard=1/2` and `--shard=2/2`, run at the same time, make the suite quicker.

@@ -57,7 +57,17 @@
     "version": "1.3.2",
     "licence": "MIT",
     "licenceFile": "licenses/mattpocock-skills.txt",
-    "change": "It calls factory:codebase-design, so that the plugin's copy runs, and no longer names the code-review skill, which the plugin does not have."
+    "change": "It calls factory:codebase-design, so that the plugin's copy runs, and no longer points to the code-review skill, as the review is another agent's: a Reviewer of the Ticket runs it, not who builds with tdd."
+  },
+  {
+    "skill": "code-review",
+    "repo": "mattpocock/skills",
+    "path": "skills/engineering/code-review",
+    "commit": "72188b29f453b07d5759c56e303e1542cb1cea92",
+    "version": "1.3.2",
+    "licence": "MIT",
+    "licenceFile": "licenses/mattpocock-skills.txt",
+    "change": "The fixed point and the documents come with the first message and nobody is asked for them, and it no longer names the author's setup command, which the plugin does not have."
   },
   {
     "skill": "diagnosing-bugs",
