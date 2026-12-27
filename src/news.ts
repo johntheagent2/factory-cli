@@ -6,7 +6,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { needOf, needOfFinal, type Need } from './attention.ts';
 import * as herdr from './herdr.ts';
-import { finalKey, finalNews, finalsDone, finalsDue, tabNameOf, type FinalDue } from './final.ts';
+import { finalKey, finalNews, finalsDone, finalsDue, readTipsFromFiles, tabNameOf, type FinalDue } from './final.ts';
 import { impactsDue } from './impact.ts';
 import { deslopMinutes, type Due } from './lifecycle.ts';
 import { baselineProblems, dueNow, isStuck, nextKey } from './next.ts';
@@ -165,6 +165,7 @@ export async function news(given: string[]): Promise<number> {
     if (!state.build) throw new Refusal('The Build has not started. Start it with "build".');
     state.newsPid = process.pid;
   });
+  readTipsFromFiles();
   for (;;) {
     const state = await readState(folder);
     if (state.newsPid !== process.pid) return 0;

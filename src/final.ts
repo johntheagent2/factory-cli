@@ -40,17 +40,32 @@ function sizeOf(diff: string): { files: number; added: number; removed: number }
   return { files: sections.length, added, removed };
 }
 
+/** How the commit a ref is at is found. */
+let tipOf = workspace.commitOf;
+
+/** For "news", which looks every few seconds: the refs are read from their files, so that a look starts no git. */
+export const readTipsFromFiles = () => void (tipOf = workspace.tipFromFiles);
+
+/** The diffs this command has asked git for, by the commits they are between, which never changes what is in them. */
+const asked = new Map<string, { base: string; head: string; content: Buffer; text: string; fingerprint: string }>();
+
 /** The diff of a repo: the range from where the integration branch left the main branch, and what is in it. */
 function finalDiff(folder: string, state: State, name: string) {
   const clonePath = join(folder, name);
   const { main } = state.repos.find((repo) => repo.name === name)!;
-  const head = workspace.commitOf(clonePath, `refs/heads/${workspace.integrationBranchOf(state.feature)}`);
-  const base = workspace.mergeBaseOf(clonePath, head, `refs/remotes/origin/${main}`);
-  const content = workspace.diffBetween(clonePath, base, head);
-  // Read byte by byte, so that no two contents read the same.
-  const text = content.toString('latin1');
-  const fingerprint = workspace.diffIdOf(text).slice(0, 12);
-  return { base, head, content, text, fingerprint };
+  const head = tipOf(clonePath, `refs/heads/${workspace.integrationBranchOf(state.feature)}`);
+  const upstream = tipOf(clonePath, `refs/remotes/origin/${main}`);
+  const key = [clonePath, head, upstream].join('\0');
+  let diff = asked.get(key);
+  if (!diff) {
+    const base = workspace.mergeBaseOf(clonePath, head, upstream);
+    const content = workspace.diffBetween(clonePath, base, head);
+    // Read byte by byte, so that no two contents read the same.
+    const text = content.toString('latin1');
+    diff = { base, head, content, text, fingerprint: workspace.diffIdOf(text).slice(0, 12) };
+    asked.set(key, diff);
+  }
+  return diff;
 }
 
 /** The repos that may change and whose integration branch differs from where it left the main branch. */

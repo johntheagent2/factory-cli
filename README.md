@@ -194,7 +194,7 @@ A pause is of the whole Build and is no state of a Ticket: each keeps its state 
 
 It goes on after the last merge, and has nothing left to wait for only when every changed repo is approved, or none changed.
 
-Each is told once. The state keeps what was told, and it is told again only after it was over and came back. A second `news` takes over from the first, which ends without a word. It takes the lock of the state only to write, and it types into no session.
+Each is told once. The state keeps what was told, and it is told again only after it was over and came back. A second `news` takes over from the first, which ends without a word. It takes the lock of the state only to write, and it types into no session. A look starts no git process unless a branch of a final diff has moved since the last one.
 
 ## Deslop
 

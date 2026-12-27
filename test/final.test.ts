@@ -1,8 +1,9 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { setTimeout as delay } from 'node:timers/promises';
+import { afterEach, describe, expect, it } from 'vitest';
 import { blockerFile, builder, built, deslopped, finalReviewer, reviewer } from './builds.ts';
-import { commit, factory, factoryFed, factoryWith, git, ok, stateFile, stateOf, write, type Herdr } from './support.ts';
+import { commit, factory, factoryFed, factoryWith, git, ok, startFactoryWith, stateFile, stateOf, tempDir, write, type Herdr } from './support.ts';
 
 const integration = 'factory/greeting/integration';
 const name = '01-say-hello';
@@ -330,6 +331,81 @@ describe('a final Reviewer whose first message was lost', () => {
     const sent = fake.calls().filter((call) => call[1] === 'send' && call[2] === session.address);
     expect(sent.map((call) => call[3])).toEqual([session.argv.at(-1)]);
   });
+});
+
+describe('"news" while the user reads', () => {
+  /** Those that a failed test leaves, which would hold its folder. */
+  const left: (() => Promise<void>)[] = [];
+  afterEach(async () => {
+    for (const stop of left.splice(0)) await stop();
+  });
+
+  /** A "news" that looks, with the git processes it has started so far. */
+  function looking(folder: string, fake: Herdr) {
+    const trace = join(tempDir(), 'trace.json');
+    const child = startFactoryWith({ ...fake.env, GIT_TRACE2_EVENT: trace }, folder, 'news');
+    let ended = false;
+    const exit = new Promise<void>((done) => child.on('exit', () => ((ended = true), done())));
+    const started = () =>
+      existsSync(trace) ? readFileSync(trace, 'utf8').split('\n').filter((line) => line.includes('"event":"start"')).length : 0;
+    const stop = async () => {
+      if (ended) return;
+      child.kill();
+      await exit;
+    };
+    left.push(stop);
+    return { started, exit, ended: () => ended, stop };
+  }
+
+  /** Long enough for several looks. */
+  const severalLooks = () => delay(13_000);
+
+  /** Moves the integration branch as git does it without the script, by a commit with other content. */
+  function move(folder: string, file: string) {
+    const clone = join(folder, 'web');
+    const other = join(folder, `worktrees/${file}`);
+    git(clone, 'worktree', 'add', '--detach', other, integration);
+    write(other, file, `${file}\n`);
+    commit(other, `Add ${file}`);
+    git(clone, 'branch', '-f', integration, git(other, 'rev-parse', 'HEAD'));
+  }
+
+  it('starts no git process for a diff it has, and still notices a branch that moved, packed or not', async () => {
+    const { folder, fake } = await waiting();
+    expect((await factoryWith(fake.env, folder, 'news')).stdout).toContain('web: it waits for the user');
+    git(join(folder, 'web'), 'pack-refs', '--all');
+
+    const first = looking(folder, fake);
+    await severalLooks();
+    expect(first.ended()).toBe(false);
+    // Where the branch left the main branch, and the diff: once each.
+    expect(first.started()).toBe(2);
+
+    move(folder, 'late.txt');
+    await first.exit;
+    expect(first.started()).toBe(4);
+
+    const second = looking(folder, fake);
+    await severalLooks();
+    move(folder, 'later.txt');
+    git(join(folder, 'web'), 'pack-refs', '--all');
+    await second.exit;
+    expect(second.started()).toBeLessThanOrEqual(6);
+  }, 180_000);
+
+  it('reads an approved document from git once, also while one is not as approved', async () => {
+    const { folder, fake } = await waiting();
+    const spec = readFileSync(join(folder, 'docs/spec.md'), 'utf8');
+    write(folder, 'docs/spec.md', `${spec}3. As a user, I want more.\n`);
+    await factoryWith(fake.env, folder, 'news');
+
+    const news = looking(folder, fake);
+    await severalLooks();
+    const once = news.started();
+    await severalLooks();
+    expect(news.started()).toBe(once);
+    await news.stop();
+  }, 180_000);
 });
 
 describe('a Blocker, and documents that are not approved', () => {

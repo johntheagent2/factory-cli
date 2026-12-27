@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { Refusal } from './refusal.ts';
 
@@ -280,6 +280,23 @@ export const diffIdBetween = (clonePath: string, base: string, commit: string) =
   diffIdOf(diffBetween(clonePath, base, commit).toString('latin1'));
 
 export const commitOf = (clonePath: string, ref: string) => git(clonePath, 'rev-parse', '--verify', `${ref}^{commit}`);
+
+/**
+ * The commit a ref is at, without starting git where the files of the clone say so: the ref's own file, or else its line
+ * in "packed-refs". Git is asked when neither does, as with a repo that keeps its refs otherwise.
+ */
+export function tipFromFiles(clonePath: string, ref: string): string {
+  const read = (path: string) => {
+    try {
+      return readFileSync(join(clonePath, '.git', path), 'utf8');
+    } catch {
+      return '';
+    }
+  };
+  const packed = () => read('packed-refs').split('\n').find((line) => line.trimEnd().endsWith(` ${ref}`))?.split(' ')[0];
+  const commit = read(ref).trim() || packed() || '';
+  return /^[0-9a-f]{40,64}$/.test(commit) ? commit : commitOf(clonePath, ref);
+}
 
 /** What the worktree holds that is not committed, untracked files included, a line for each file. */
 export const uncommitted = (worktree: string) => git(worktree, 'status', '--porcelain', '--untracked-files=all');
