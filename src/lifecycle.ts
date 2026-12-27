@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Approval, Approvals, DocumentKind, Job, Step, Ticket } from './state.ts';
+import type { Approval, Approvals, DocumentKind, Job, Session, Step, Ticket } from './state.ts';
 import * as workspace from './workspace.ts';
 
 interface Definition {
@@ -238,6 +238,7 @@ function dueInDeslop(ticket: Ticket, skipped: Set<string>): Due['kind'] | null {
 /** What a command leaves alone for the rest of its run without leaving the Ticket alone. */
 export const skipKeys = {
   watch: (ticket: { name: string }) => `${ticket.name} watch`,
+  pause: (ticket: { name: string }) => `${ticket.name} pause`,
   close: (ticket: { name: string }) => `${ticket.name} close`,
 };
 
@@ -254,9 +255,13 @@ export function settle(tickets: Ticket[]): void {
   }
 }
 
-/** "halt" interrupts a Stopped Ticket's tab and ends what is left of its checks. */
+/** Whether a pause has still to interrupt the session, and no command is doing that. */
+export const isToInterrupt = ({ pause }: Session, isAlive: (pid: number) => boolean) =>
+  typeof pause === 'object' && !(pause.pid !== null && isAlive(pause.pid));
+
+/** "halt" interrupts a Stopped Ticket's tab and ends what is left of its checks, and "pause" does what a pause has left. */
 export interface Due {
-  kind: Exclude<Job['kind'], 'restart'> | 'halt';
+  kind: Exclude<Job['kind'], 'restart'> | 'halt' | 'pause';
   ticket: Ticket;
 }
 
@@ -266,15 +271,32 @@ export const mergingIn = (tickets: Ticket[], repo: string, isAlive: (pid: number
 
 /**
  * All that is due and can be done at the same time. A Ticket that a command is working on, one that failed and one in
- * `skipped` are left alone. While `frozen`, as the Baseline is not approved as it is, nothing starts or merges.
+ * `skipped` are left alone. While `frozen`, as the Baseline is not approved as it is, nothing starts or merges. While
+ * `paused`, only interrupts are done and a merge that has begun completes.
  */
-export function due(tickets: Ticket[], frozen: boolean, skipped: Set<string>, isAlive: (pid: number) => boolean): Due[] {
+export function due(
+  tickets: Ticket[],
+  frozen: boolean,
+  skipped: Set<string>,
+  isAlive: (pid: number) => boolean,
+  paused = false,
+): Due[] {
   const free = (ticket: Ticket) =>
     !skipped.has(ticket.name) && !(ticket.job && isAlive(ticket.job.pid)) && !isToHalt(ticket, isAlive);
   const merging = new Set(tickets.filter((ticket) => mergingIn(tickets, ticket.repo, isAlive)).map((ticket) => ticket.repo));
   const found: Due[] = tickets
     .filter((ticket) => !skipped.has(ticket.name) && isToHalt(ticket, isAlive))
     .map((ticket): Due => ({ kind: 'halt', ticket }));
+  if (paused) {
+    for (const ticket of tickets) {
+      const waiting = Object.values(ticket.sessions).some((session) => isToInterrupt(session, isAlive));
+      if (ticket.state !== 'merged' && !ticket.interrupt && waiting && !skipped.has(skipKeys.pause(ticket))) {
+        found.push({ kind: 'pause', ticket });
+      }
+      if (ticket.merge && free(ticket)) found.push({ kind: 'merge', ticket });
+    }
+    return found;
+  }
   for (const ticket of tickets.filter(free)) {
     if (ticket.state === 'merged') {
       const open = Object.values(ticket.sessions).some((session) => session.terminal && !session.closed);
@@ -284,6 +306,10 @@ export function due(tickets: Ticket[], frozen: boolean, skipped: Set<string>, is
     else if (ticket.job?.kind === 'open') found.push({ kind: 'open', ticket });
     // It goes on after a Blocker, which its Implementer is to be told before anything else.
     else if (ticket.untold.length > 0) found.push({ kind: 'resume', ticket });
+    // It goes on after a pause.
+    else if (Object.values(ticket.sessions).some((session) => session.pause === 'interrupted')) {
+      found.push({ kind: 'carry-on', ticket });
+    }
     else if (deslopTabToClose(ticket) && !skipped.has(skipKeys.close(ticket))) found.push({ kind: 'close', ticket });
     else if (ticket.failure) {
       if (toSend(ticket)) found.push({ kind: 'send', ticket });

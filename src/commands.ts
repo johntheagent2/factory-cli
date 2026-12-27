@@ -137,7 +137,7 @@ export async function init([name, ...given]: string[], flags: Flags, decisions: 
     writeDocuments(folder, repos);
     writeSettings(folder, decisions);
     workspace.commitAll(folder, `Set up the Feature ${name}`);
-    const state: State = { feature: name, repos, approvals: {}, proving: null, build: null, orchestrator: null, tickets: [], blockers: [], log: [] };
+    const state: State = { feature: name, repos, approvals: {}, proving: null, build: null, paused: null, nexts: [], newsPid: null, told: [], orchestrator: null, tickets: [], blockers: [], log: [] };
     log(state, `init: ${repos.map((repo) => repo.name).join(', ')}`);
     await createState(folder, state);
   } catch (error) {

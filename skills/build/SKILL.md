@@ -49,16 +49,29 @@ Run `next` again:
 
 A message can be lost, so also run it when the user asks how things stand. `status` shows the same without doing anything.
 
+After each `next` has ended, keep one `news` running in the background:
+
+```
+news
+```
+
+It waits, and ends when something needs you, with a line for each thing. Do what a line says, or tell the user what is needed and in which tab. Then start `news` again. A second one takes over from the first, which ends without a word. Stop once it says that every Ticket is merged.
+
+## Pause and resume
+
+When the user wants the Build to halt, such as to use their machine or plan for something else, run `pause`. It interrupts the sessions and ends the checks, and nothing starts or merges. When they want to go on, run `resume` and then `next`, which tells the interrupted sessions to go on. Run either only when the user asks for it.
+
 ## 3. Tell the user
 
 After each run, tell the user in a few lines what waits for them and in which tab, and pass on the choices the Implementer made alone when a Ticket is merged.
 
-- **A tab waits for the user**, such as for the question whether to trust the folder: name the tab. Never answer a session's prompt for them.
+- **A tab waits for the user**, such as for the question whether to trust the folder, also when Herdr gives the session no status: name the tab. Never answer a session's prompt for them, and type nothing into it.
 - **A session finished without a report, failed or ended**: say so and name the tab, where they read what it needs.
 - **A failed check or a conflict** needs nothing from you: `next` sends it to the Implementer, at most three times for a Ticket. Say in a line which Ticket has which fix attempt. After the third, or when a worktree left its branch, the script raises a Blocker.
 - **An open Blocker** is for the user to decide, as under 4.
 - **A review** needs nothing from you: `next` opens the Reviewer's tab, and the findings go to the Implementer without you. When findings are left after two Fix rounds, judge them as under 7.
 - **A failure that is not sent**: `next` says why, such as that Herdr refused, or that the session is at a prompt or has ended. Run `next` again once that is put right. An ended session cannot be opened again yet.
+- **A first message that was lost** is sent again by `next`, once. When the session still does nothing, tell the user to write in its tab.
 - **A document that is not approved as it is**: nothing starts or merges. Show what differs, and let the user decide whether to approve it again or put it back.
 
 ## 4. A Blocker
