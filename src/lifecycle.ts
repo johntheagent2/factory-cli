@@ -266,9 +266,16 @@ export const mergingIn = (tickets: Ticket[], repo: string, isAlive: (pid: number
 
 /**
  * All that is due and can be done at the same time. A Ticket that a command is working on, one that failed and one in
- * `skipped` are left alone. While `frozen`, as the Baseline is not approved as it is, nothing starts or merges.
+ * `skipped` are left alone. While `frozen`, as the Baseline is not approved as it is, nothing starts or merges. One
+ * that `waits` for an Impact check is not merged, and keeps no other from being merged.
  */
-export function due(tickets: Ticket[], frozen: boolean, skipped: Set<string>, isAlive: (pid: number) => boolean): Due[] {
+export function due(
+  tickets: Ticket[],
+  frozen: boolean,
+  skipped: Set<string>,
+  isAlive: (pid: number) => boolean,
+  waits: (ticket: Ticket) => boolean,
+): Due[] {
   const free = (ticket: Ticket) =>
     !skipped.has(ticket.name) && !(ticket.job && isAlive(ticket.job.pid)) && !isToHalt(ticket, isAlive);
   const merging = new Set(tickets.filter((ticket) => mergingIn(tickets, ticket.repo, isAlive)).map((ticket) => ticket.repo));
@@ -298,7 +305,7 @@ export function due(tickets: Ticket[], frozen: boolean, skipped: Set<string>, is
     else if (ticket.step === 'review' && !frozen && !ticket.review?.reading && !ticket.review?.judge) {
       found.push({ kind: ticket.sessions.reviewer?.terminal ? 'review' : 'open', ticket });
     }
-    else if (ticket.step === 'merge' && !frozen && !merging.has(ticket.repo)) {
+    else if (ticket.step === 'merge' && !frozen && !merging.has(ticket.repo) && !waits(ticket)) {
       merging.add(ticket.repo);
       found.push({ kind: 'merge', ticket });
     }

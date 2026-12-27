@@ -261,6 +261,27 @@ describe('the Implementer', () => {
   });
 });
 
+describe('the Impact check', () => {
+  it('is a subagent that can only read, on Opus at high effort, which the build skill starts with a path alone', () => {
+    const [, frontmatter] = read('agents', 'impact.md').split('---\n');
+    expect(frontmatter).toContain('\ntools: Read, Glob, Grep\n');
+    expect(frontmatter).toContain('\nmodel: opus\n');
+    expect(frontmatter).toContain('\neffort: high\n');
+    const skill = read('skills', 'build', 'SKILL.md');
+    expect(skill).toContain('subagent_type: "factory:impact"');
+    expect(skill).toContain('the path and nothing else');
+  });
+});
+
+describe('the Reviewer', () => {
+  it('raises a Blocker for a Breaking or Default Change that the design does not list, and nothing for a listed one', () => {
+    const reviewer = read('agents', 'reviewer.md');
+    expect(reviewer).toContain('Breaking Changes and Default Changes that the design does not list');
+    expect(reviewer).toContain('raise a Blocker');
+    expect(reviewer).toContain('One that the section lists is decided: raise no Blocker for it');
+  });
+});
+
 describe('the build skill', () => {
   it('has only the script start agents, and is started by the user alone', () => {
     const skill = read('skills', 'build', 'SKILL.md');

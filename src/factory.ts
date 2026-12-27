@@ -65,6 +65,11 @@ const commands: Record<string, Command> = {
     options: { in: { type: 'string' } },
     run: async (args, flags) => (await import('./turns.ts')).turnEnded(args, flags),
   },
+  impact: {
+    usage: "impact <ticket> <check id> <blocker> <affected|not-affected|unclear> '<reason>'",
+    options: {},
+    run: async (args) => (await import('./impact.ts')).impact(args),
+  },
   'raise-blocker': { usage: 'raise-blocker <file>', options: {}, run: async (args) => (await script()).raiseBlockerCommand(args) },
   blocker: { usage: 'blocker <number>', options: {}, run: async (args) => (await script()).showBlocker(args) },
   answer: { usage: 'answer <number> "<the answer>"', options: {}, decision: true, run: async (args) => (await script()).answer(args) },

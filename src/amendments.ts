@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { affectedTickets, applyBlockers, concerns, isAffected, nameKey, unsettled } from './blockers.ts';
+import { affectedTickets, applyBlockers, concerns, isAffected, nameKey, reachFurther, unsettled } from './blockers.ts';
 import { endCommands } from './checks.ts';
 import { blockerNumbered, renew, unstarted } from './commands.ts';
 import * as herdr from './herdr.ts';
@@ -290,9 +290,7 @@ function readAgain(state: State, tickets: ReturnType<typeof readBreakdown>['tick
   });
   // A Ticket that is new, or declares or depends on other things, may fall under a Blocker that is still open.
   for (const blocker of state.blockers.filter(unsettled)) {
-    const now = affectedTickets(state.tickets, blocker.ticket, blocker.inQuestion);
-    blocker.affected.push(...now.filter(({ ticket }) => !isAffected(blocker.affected, ticket)));
-    if (blocker.draft) blocker.draft.added = blocker.draft.added.filter((name) => !isAffected(now, name));
+    reachFurther(state.tickets, blocker);
   }
   // What depends on one that has not merged waits for it.
   const merged = new Set(state.tickets.filter((each) => each.state === 'merged').map((each) => each.name));

@@ -105,6 +105,7 @@ It does nothing while `skills/` or `upstream/` have uncommitted changes, when an
 | `report-review <file>` | The Reviewer's, run in the worktree: hands over its findings |
 | `accept-review <ticket> "<reason>"` | The Orchestrator's: accepts the findings that are left after two Fix rounds |
 | `escalate-review <ticket>` | The Orchestrator's: raises a Blocker over those findings |
+| `impact <ticket> <check id> <blocker> <affected\|not-affected\|unclear> '<reason>'` | The Orchestrator's: records what the [Impact check](#impact-checks) answered |
 | `blocker <number>` | Prints one Blocker in full |
 | `answer <number> "<the answer>"` | Your answer to a Blocker |
 | `draft-amendment <number>` | Copies the approved documents to `drafts/blocker-<number>/docs/`, to be changed there |
@@ -139,7 +140,7 @@ A Ticket is `waiting` for its dependencies, `ready`, `running`, `paused`, `stopp
 | deslop | `next` opens a tab named `<ticket> deslop` in the same worktree, with a fresh agent that removes AI slop from the Ticket's diff. It commits and runs `deslop-done`. See [Deslop](#deslop) |
 | checks | `next` merges the integration branch into the Ticket's branch, in its worktree, and runs install, typecheck and test there. What fails goes back to the Implementer, and the Ticket to build |
 | review | `next` opens a tab named `<ticket> reviewer` in the same worktree, with a Reviewer who reads the Ticket's diff and runs `report-review`. See [Review](#review) |
-| merge | `next` puts a merge commit on the integration branch, without checking it out, if that branch is still the commit the checks ran on. Otherwise the checks run again. Then it closes the tabs. The worktree stays |
+| merge | While a Blocker that names something is open, the Ticket is first read by an [Impact check](#impact-checks). `next` puts a merge commit on the integration branch, without checking it out, if that branch is still the commit the checks ran on. Otherwise the checks run again. Then it closes the tabs. The worktree stays |
 
 - **A Ticket starts when every Ticket it depends on is merged**, also one of another repo. The Implementer is told that repo's clone and integration branch, and reads there with `git show <branch>:<file>` and `git grep <text> <branch>`, as the clone has its main branch checked out.
 - **At most three Tickets are under way**, each from build to merge. The next starts as soon as a place is free. `status` says how many places are taken, and of a ready Ticket that it waits for one.
@@ -171,7 +172,7 @@ A Ticket is `waiting` for its dependencies, `ready`, `running`, `paused`, `stopp
 ## Review
 
 - **The Reviewer** has `agents/reviewer.md` (Opus, high effort) and the pinned `code-review`, which runs two subagents: one for the repo's standards, one for the Spec. It can write in its report folder only. Its first message holds pointers: the diff against the integration branch, the approved Spec, design and Ticket, the Implementer's report, the settled Blockers that concern the Ticket, the report folder and the command to report with. The tab stays until the Ticket is merged.
-- **It also looks for Breaking Changes and Default Changes that the design does not list**, and raises a Blocker for one. What the design, the Spec or a settled Blocker decided is no finding.
+- **It also looks for Breaking Changes and Default Changes that the design does not list**, and raises a Blocker for one. After a Breaking Change someone who already uses a repo must change their code, settings or data to keep working; after a Default Change someone who changed nothing gets a different result. One that the design lists under `## Breaking changes` raises none, and what the design, the Spec or a settled Blocker decided is no finding.
 - **`report-review <file>`** takes a file of the report folder with `## Must fix` and `## Notes`, each with a `### <title>` and its text for each finding, or "None". The first kind are numbered by reading: 1.1, 1.2, 2.1. From the second reading on, `## Earlier findings` has a line for each that was open: `1.1: settled, <why>` or `1.1: open, <why>`. It is refused when one is missing, when the worktree has changes, and when its head moved since the reading began, in which case the reading goes on from the new head.
 - **What must be fixed goes to the Implementer** in the same command, as a file `reports/<ticket>/to-fix-<reading>.md` and what to do. It is sent as a failure is: never at a prompt, and when it cannot be sent, `next` does it. The Ticket goes back to build, and no fix attempt is taken.
 - **The next report answers each** in `## Findings`: `1.1: fixed, <how>` or `1.1: disputed, <why>`. `report-done` refuses a report that leaves one out, and one that says "fixed" without a commit since the reading. When all are disputed, no commit is needed.
@@ -199,6 +200,17 @@ An Implementer that finds a problem it may not settle writes a file with the sec
 - **The guard** refuses every tool of a paused or stopped Ticket's session but `Read`, `Glob` and `Grep`, saying which Blocker it waits for. It reads the state file for that, tries again for two seconds if it cannot, and then refuses the call.
 - **`status`** lists the open Blockers with their Ticket and who waits for them.
 - **`answer`** settles a Blocker and leaves the Spec, design and Tickets as they are. A Ticket under several Blockers waits for all of them. One that had begun waits for a free place, and `next` then tells its Implementer, in the session it has, each problem and answer. It goes on at build, also if it had reported, and its earlier report and checks no longer count. A Ticket that was held, or stopped before it had a session, finds the problems and answers in its first message ("Before you started, this was settled: ..."). `report-done` is refused until the answers are sent. A session that has ended is not opened again yet, and keeps the answer unsent.
+
+## Impact checks
+
+A Ticket may use a Contract in question without declaring it. So while a Blocker that names a Contract or story is open, a Ticket that is about to merge needs, for each such Blocker, the verdict "not affected" on its diff as it is now, also when it started after the Blocker. A Blocker that names nothing asks for none, and a merge that was claimed before the Blocker was raised completes.
+
+- **`next` writes the question and the diff** to `reports/<ticket>/impact-<id>.md` and `.diff`, the whole diff however large, and prints the path, the id and the command to record the verdict. One check covers all the Blockers that need one.
+- **The Orchestrator has it read** by the subagent `agents/impact.md` (Opus, high effort, `Read`, `Glob` and `Grep` only), whose whole message is the path. It records the answer for each Blocker with `impact`, which is its command and no decision of yours.
+- **While it waits** the Ticket keeps its state, Step and place, the other Tickets of the repo go on merging, and `status` names it and the Blockers.
+- **Not affected** lets it merge. The verdict belongs to the Blocker and to what the diff against the integration branch changes, without line numbers and object ids, so merging that branch in again asks for no new reading. A changed diff is read again.
+- **Affected and unclear** put the Ticket among the Blocker's affected Tickets with the reason, as if it had been found when the Blocker was raised: it is Stopped with its work kept, its tab interrupted, what depends on it is Held, and after the answer it goes on at build, told the reason too. An Amendment or a rejected draft does not let go of it.
+- **An id that is out of date** is refused: the diff changed, or the Ticket no longer waits to merge. Run `next` and have the new question read. A Blocker that is settled meanwhile needs no verdict, and the Tickets that only waited for one merge, by way of the checks if the integration branch moved.
 
 ## Amendments
 
@@ -238,7 +250,7 @@ What the command line and the settings cannot do, unlike the factory: the sessio
 | Every role but the Orchestrator | The decisions (`approve`, `confirm-repo`, `answer`, `start-over`), `init`, `open`, `build`, `next`, `draft-amendment`, `propose-amendment`, `reject-amendment`, worktree tools and `RemoteTrigger`. While the Ticket is paused or stopped: every tool but `Read`, `Glob` and `Grep` |
 | Every role but `deslop` | `deslop-done` |
 | Every role but `reviewer` | `report-review` |
-| Every role but `orchestrator` | `accept-review`, `escalate-review` |
+| Every role but `orchestrator` | `accept-review`, `escalate-review`, `impact` |
 | `deslop` | `report-done` |
 | `orchestrator` | `report-done` and `raise-blocker`. Edits, writing commands and git commands that change something, in the clones, the worktrees, `sessions/` and `.claude/` of the Feature folder. `.claude/` holds its guard and your "ask" rules: it may read them, and you change them by hand |
 | `implementer`, `deslop` | Edits outside the worktree and the Ticket's report folder. Shell commands that write and name a place outside them, `git` or `cd` elsewhere, and naming the rest of the Feature folder in anything but a command that reads |

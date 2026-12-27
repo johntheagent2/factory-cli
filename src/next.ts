@@ -23,6 +23,7 @@ import {
 import * as workspace from './workspace.ts';
 import { labelsOf, plugin, reportsOf, reviewerPointers, sessionArgv, tabName, worktreeOf } from './sessions.ts';
 import * as herdr from './herdr.ts';
+import { diffIdBetween, impactWaitOf, unreadFor, writeImpactChecks } from './impact.ts';
 import { concerns, raiseBlocker, unsettled, applyBlockers } from './blockers.ts';
 import {
   atOnce,
@@ -448,6 +449,7 @@ const check: Action = async (folder, name) => {
     return;
   }
   const { failure, base, head } = await checkWithAndWithoutDeslop(folder, name);
+  const diff = failure ? '' : diffIdBetween(join(folder, ticketNamed(state, name).repo), base, head!);
   const outcome = await updateState(folder, (now) => {
     const ticket = ticketNamed(now, name);
     if (!marked(ticket, 'checks')) return null;
@@ -462,7 +464,7 @@ const check: Action = async (folder, name) => {
       log(now, `${name}: ${failure.reason}`);
       return failure.reason;
     }
-    ticket.checked = { base, commit: head! };
+    ticket.checked = { base, commit: head!, diff };
     ticket.step = stepAfterChecks(ticket);
     log(now, `${name}: the checks passed on ${head}`);
     return 'the checks passed';
@@ -692,6 +694,12 @@ const raisedBy = ({ ticket: raiser, from }: Blocker, ticket: Ticket) => {
 /** The Blockers that stopped or held the Ticket, which its Implementer has not been told of. */
 const untoldOf = (state: State, ticket: Ticket) => state.blockers.filter((blocker) => ticket.untold.includes(blocker.number));
 
+/** What the Impact check said of the Ticket, if it is the reason it waited. */
+const foundBy = ({ affected }: Blocker, ticket: Ticket) =>
+  affected
+    .filter((each) => each.ticket === ticket.name && each.why === 'impact')
+    .map(({ reason }) => `The Impact check found your work affected: ${reason}`);
+
 /** What became of each of them: its answer and the documents it changed, or that it does not touch the Ticket. */
 function settledFor(folder: string, state: State, ticket: Ticket, documentsChanged: string): string[] {
   return untoldOf(state, ticket).flatMap((blocker) => [
@@ -702,6 +710,7 @@ function settledFor(folder: string, state: State, ticket: Ticket, documentsChang
     ...(blocker.renewsAttempts && blocker.ticket === ticket.name
       ? ['What failed last:', ...blocker.evidence.split(/\r?\n/).slice(-linesSent)]
       : []),
+    ...foundBy(blocker, ticket),
     ...(blocker.settled
       ? [`The user's answer: ${blocker.settled.answer}`]
       : ['A change of the documents was drafted for it, which does not touch your Ticket after all.']),
@@ -1063,7 +1072,9 @@ export async function next(given: string[]): Promise<number> {
         raised = raiseStuck(state);
         orchestrator = state.orchestrator;
         settle(state.tickets);
-        const found = due(state.tickets, baselineProblems(folder, state).length > 0, skipped, isAlive);
+        const frozen = baselineProblems(folder, state).length > 0;
+        // Asked in the same step that claims a merge, so that no Blocker comes between the two.
+        const found = due(state.tickets, frozen, skipped, isAlive, (ticket) => unreadFor(state.blockers, ticket).length > 0);
         found.forEach((each) => claim(state, each));
         return found.map(({ kind, ticket }) => ({ kind, name: ticket.name }));
       });
@@ -1093,6 +1104,8 @@ export async function next(given: string[]): Promise<number> {
     say(name, `left to another "next" (process ${job.pid}), which ${what}`);
   }
   console.log(ticketReport(folder, state));
+  // Nothing is asked about documents that are not approved as they are, as nothing merges then.
+  if (baselineProblems(folder, state).length === 0) for (const line of writeImpactChecks(folder, state)) console.log(line);
   return failed ? 1 : 0;
 }
 
@@ -1153,6 +1166,8 @@ function waitsFor(state: State, ticket: Ticket, frozen: boolean): string | null 
     return busy ? 'its Reviewer to be asked' : '"next", to ask its Reviewer to read again';
   }
   if (frozen) return approvals;
+  const reading = impactWaitOf(state.blockers, ticket);
+  if (reading) return reading;
   const before = mergingIn(state.tickets, ticket.repo, isAlive);
   return before && before !== ticket ? `its turn to merge in ${ticket.repo}, after ${before.name}` : 'the merge';
 }
