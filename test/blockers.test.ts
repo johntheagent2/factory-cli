@@ -551,21 +551,23 @@ describe('Herdr', () => {
     expect(ticketOf(folder, '02-b').interrupt).toBeNull();
   });
 
-  it('whose session has ended keeps the answer, which is not sent until it can be', async () => {
+  it('whose session has ended keeps the answer until it can be opened again', async () => {
     const { folder, fake, run } = await build({ '01-a': {} });
     await run('next');
     await builder(folder, '01-a', fake).raise();
     await run('answer', '1', 'x');
     const terminal = terminalOf(folder, '01-a');
     fake.set(terminal, { state: 'finished' });
+    fake.answer('hc run', { code: 1, output: 'spawn_failed' });
 
     const output = await run('next');
 
-    expect(output).toContain('the answer is not sent, as its session has ended');
+    expect(output).toContain('no tab could be opened');
     expect(ticketOf(folder, '01-a').untold).toEqual([1]);
-    fake.set(terminal, { state: 'live', status: { state: 'idle' } });
+    fake.answer('hc run', undefined);
     await run('next');
-    expect(sentTo(fake, terminal)).toHaveLength(1);
+    expect(sentTo(fake, terminal)).toEqual([]);
+    expect(fake.terminals().at(-1)!.argv.at(-1)).toContain("The user's answer: x");
     expect(ticketOf(folder, '01-a').untold).toEqual([]);
   });
 });

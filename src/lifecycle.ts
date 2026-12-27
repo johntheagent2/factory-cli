@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Approval, Approvals, DocumentKind, Job, Session, Step, Ticket } from './state.ts';
+import type { AgentRole, Approval, Approvals, DocumentKind, Job, Session, Step, Ticket } from './state.ts';
 import * as workspace from './workspace.ts';
 
 interface Definition {
@@ -192,6 +192,10 @@ export function stepAfterReport(ticket: Ticket): Step {
  */
 export const stepAfterChecks = ({ review }: Ticket): Step => (review && !review.due ? stepAfter('review')! : stepAfter('checks')!);
 
+/** The role of the agent that a Ticket has at work at this Step. */
+export const roleAt = (step: Ticket['step']): AgentRole =>
+  step === 'deslop' ? 'deslop' : step === 'review' ? 'reviewer' : 'implementer';
+
 /** How many times findings go to the Implementer before the Orchestrator judges what is left. */
 export const fixRounds = 2;
 
@@ -315,6 +319,10 @@ export function due(
     } else if (ticket.state !== 'running') continue;
     // A command that ended while it opened the tab left its mark.
     else if (ticket.job?.kind === 'open') found.push({ kind: 'open', ticket });
+    // Its session ended, and whatever it is owed is in the message it is opened again with.
+    else if (ticket.sessions[roleAt(ticket.step)]?.reopen) {
+      if (!frozen) found.push({ kind: 'open', ticket });
+    }
     // It goes on after a Blocker, which its Implementer is to be told before anything else.
     else if (ticket.untold.length > 0) found.push({ kind: 'resume', ticket });
     // It goes on after a pause.

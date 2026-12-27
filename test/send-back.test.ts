@@ -141,17 +141,18 @@ describe('a failure that cannot be sent', () => {
     expect(checksOf(folder)).toHaveLength(1);
   });
 
-  it('is kept while the session has ended, which status says', async () => {
+  it('is kept while the session has ended and cannot be opened again, which status says', async () => {
     const { folder, fake, run } = await reported('broken', '');
     fake.set(session, { state: 'finished' });
+    fake.answer('hc run', { code: 1, output: 'spawn_failed' });
 
     const output = await run('next');
     await run('next');
 
-    expect(output).toContain('its session has ended');
+    expect(output).toContain('no tab could be opened');
     expect(sent(fake)).toEqual([]);
     expect(ticketOf(folder).attempts).toBe(0);
-    expect(await run('status')).toContain('session: has ended');
+    expect(await run('status')).toContain('waits for: "next", to open its session again');
   });
 
   it('is not typed into a session that is at a prompt', async () => {
