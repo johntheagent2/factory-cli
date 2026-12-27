@@ -1,0 +1,83 @@
+[
+  {
+    "skill": "grill-with-docs",
+    "repo": "mattpocock/skills",
+    "path": "skills/engineering/grill-with-docs",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "version": "1.3.2",
+    "licence": "MIT",
+    "licenceFile": "licenses/mattpocock-skills.txt",
+    "change": "It calls factory:grilling and factory:domain-modeling, so that the plugin's copies run and not the user's."
+  },
+  {
+    "skill": "grilling",
+    "repo": "mattpocock/skills",
+    "path": "skills/productivity/grilling",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "version": "1.3.2",
+    "licence": "MIT",
+    "licenceFile": "licenses/mattpocock-skills.txt",
+    "change": "Nothing."
+  },
+  {
+    "skill": "domain-modeling",
+    "repo": "mattpocock/skills",
+    "path": "skills/engineering/domain-modeling",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "version": "1.3.2",
+    "licence": "MIT",
+    "licenceFile": "licenses/mattpocock-skills.txt",
+    "change": "Nothing."
+  },
+  {
+    "skill": "research",
+    "repo": "mattpocock/skills",
+    "path": "skills/engineering/research",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "version": "1.3.2",
+    "licence": "MIT",
+    "licenceFile": "licenses/mattpocock-skills.txt",
+    "change": "Nothing."
+  },
+  {
+    "skill": "to-spec",
+    "repo": "mattpocock/skills",
+    "path": "skills/engineering/to-spec",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "version": "1.3.2",
+    "licence": "MIT",
+    "licenceFile": "licenses/mattpocock-skills.txt",
+    "change": "Without an issue tracker it points to /factory:init and not to the author's setup command, which the plugin does not have."
+  },
+  {
+    "skill": "spec-comprehension",
+    "repo": "google/elephant-goldfish-model",
+    "path": "agents/comprehension.md",
+    "commit": "b60338cdfbccfd2783ada25473513f3b2a20ac5f",
+    "version": "0.2.0",
+    "licence": "Apache-2.0",
+    "licenceFile": "licenses/elephant-goldfish-model.txt",
+    "adapted": true,
+    "change": "Only the review of a Spec is kept, and it answers in text to the plugin's goldfish skill, without modes or severities."
+  },
+  {
+    "skill": "spec-zoom-out",
+    "repo": "google/elephant-goldfish-model",
+    "path": "agents/zoom_out.md",
+    "also": ["resources/document_standards/zoom-out-standard.md"],
+    "commit": "b60338cdfbccfd2783ada25473513f3b2a20ac5f",
+    "version": "0.2.0",
+    "licence": "Apache-2.0",
+    "licenceFile": "licenses/elephant-goldfish-model.txt",
+    "adapted": true,
+    "change": "Only the review of a Spec is kept, with its standard folded in, and it answers in text to the plugin's goldfish skill."
+  },
+  {
+    "skill": "init",
+    "origin": "the plugin's own"
+  },
+  {
+    "skill": "goldfish",
+    "origin": "the plugin's own"
+  }
+]

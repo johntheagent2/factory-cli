@@ -1,0 +1,10 @@
+diff --git a/SKILL.md b/SKILL.md
+index 62b9efb6f991d1b229adee7506962f13ced0c499..77cb3abb6ec13dab4c57635f314cd89e98afcdac 100644
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -4,4 +4,4 @@ description: A relentless interview to sharpen a plan or design, which also crea
+ disable-model-invocation: true
+ ---
+ 
+-Call the Skill tool twice, for "grilling" and "domain-modeling".
++Call the Skill tool twice, for "factory:grilling" and "factory:domain-modeling".
