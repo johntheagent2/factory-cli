@@ -146,27 +146,9 @@ Claude writes the **Spec**, what is to be built and why, to `docs\spec.md`. It f
 /factory:goldfish spec
 ```
 
-A **Goldfish** is a fresh agent that reads a document without having seen your talk, so it finds what the document leaves unsaid. You get a table of its findings, and what was done with each.
+A **Goldfish** is a fresh agent that reads a document without having seen your talk, so it finds what the document leaves unsaid. You get a table of its findings, and what was done with each. The review approves nothing.
 
-Neither of these two commands approves anything. Read `docs\spec.md`, then approve it yourself in a second terminal, in the Feature folder:
-
-```powershell
-cd C:\work\cents
-node C:\work\factory-cli\src\factory.ts show spec
-```
-
-```
-===== docs/spec.md
-# Prices in cents
-...
-===== Fingerprint: 7b6d016d5125
-```
-
-The **fingerprint** stands for exactly this content. Approve with it:
-
-```powershell
-node C:\work\factory-cli\src\factory.ts approve spec 7b6d016d5125
-```
+Then Claude asks for your approval. Read `docs\spec.md` and say that you approve it. Claude runs `approve spec` with the **fingerprint**, which stands for exactly the content you were asked about, and Claude Code asks you to confirm.
 
 ```
 The Spec is approved, as of commit 23651812be.
@@ -454,6 +436,23 @@ breakdown: lapsed, as the Spec is lapsed; the design is lapsed
 ```
 
 Put the file back as it was, or read it and approve it again, then the later ones. During a Build, a change to what you approved goes through an Amendment.
+
+Ask Claude to show it and approve it. With no session, you can do it yourself in a terminal in the Feature folder. `show spec` prints the document and its fingerprint, and `approve spec` approves what was printed:
+
+```powershell
+cd C:\work\cents
+node C:\work\factory-cli\src\factory.ts show spec
+node C:\work\factory-cli\src\factory.ts approve spec 7b6d016d5125
+```
+
+```
+===== docs/spec.md
+# Prices in cents
+...
+===== Fingerprint: 7b6d016d5125
+```
+
+For the other two it is `show design` and `approve design`, or `show breakdown` and `approve breakdown`.
 
 **The script refuses a Ticket.** It says what is wrong, and no breakdown is approved until it is right. Here `Item` was misspelt:
 

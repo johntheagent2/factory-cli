@@ -85,3 +85,13 @@ Show one table with a row for every finding, also the ones that say the same twi
 Say for a review that had no findings that it had none. For the readiness review, also say for each Ticket whether it can be built without guessing, as it stands after your changes.
 
 This does not approve anything. Approving is the user's own step.
+
+The design and the breakdown are brought to the user by `/factory:design` and `/factory:to-tickets`, so their review ends here. The approval of the Spec is brought up by no other skill, so after the table of a Spec, go on. Every call of the script here looks like this, run inside the Feature folder:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/src/factory.ts" <command> ...
+```
+
+Run `status`. When it says `Spec: approved`, say that the Spec is approved as it is, and ask for nothing. Otherwise run `show spec`. When it lists why an approval would be refused, put each right and run it again until it lists nothing.
+
+Then tell the user where the Spec is, and that they approve it by telling you to. Run `approve spec <fingerprint>`, with the fingerprint that `show spec` printed last, only when the user says so; Claude Code then asks them to confirm. If the Spec changes afterwards, run `show spec` again first. Once it is approved, `/factory:design` is next.

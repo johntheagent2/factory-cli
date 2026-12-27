@@ -47,7 +47,9 @@ All but `init` are typed in the Feature folder. `grill-with-docs` runs on `/fact
 | design | risks, wrong assumptions, and Breaking and Default Changes that are not listed | also the Spec |
 | breakdown | whether each Ticket can be built without guessing, and whether the Tickets build the whole Spec | the Tickets, the Spec, the design, the glossary, the clones |
 
-Your session then takes up each finding or says why not, and shows you all of them in one table. It approves nothing, and asks before it changes a document that is approved already.
+Your session then takes up each finding or says why not, and shows you all of them in one table. The review approves nothing, and asks before it changes a document that is approved already.
+
+**The Spec is approved in the conversation**, as the design and the Tickets are. No other skill brings it up, so after the table of a Spec, `goldfish` runs `show spec`, tells you where to read it, and runs `approve spec` only when you say so; Claude Code then asks you to confirm. The `CLAUDE.md` of the Feature folder says that `/factory:goldfish spec` follows `/factory:to-spec`.
 
 ## The copied skills
 
