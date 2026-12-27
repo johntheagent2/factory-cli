@@ -459,7 +459,7 @@ export async function startOver([name, ...rest]: string[]): Promise<number> {
   });
   console.log(
     earlier
-      ? `${name} starts over. Its earlier work is on the branch ${earlier} of ${ticket.repo}.`
+      ? `${name} starts over. Its earlier work is on the branch ${earlier} of ${ticket.repo}, without the files that git ignores.`
       : `${name} starts over. It had no work to keep.`,
   );
   console.log('Run "next". A Ticket that waits for a Blocker starts once that is settled.');

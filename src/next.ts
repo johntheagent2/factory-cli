@@ -361,7 +361,7 @@ const send: Action = async (folder, name, skipped) => {
 const untoldOf = (state: State, ticket: Ticket) => state.blockers.filter((blocker) => ticket.untold.includes(blocker.number));
 
 /** What became of each of them: its answer and the documents it changed, or that it does not touch the Ticket. */
-function settledFor(folder: string, state: State, ticket: Ticket): string[] {
+function settledFor(folder: string, state: State, ticket: Ticket, documentsChanged: string): string[] {
   return untoldOf(state, ticket).flatMap((blocker) => [
     '',
     `Blocker ${blocker.number}, raised by ${blocker.ticket === ticket.name ? 'you' : blocker.ticket}.`,
@@ -374,7 +374,7 @@ function settledFor(folder: string, state: State, ticket: Ticket): string[] {
       ? [`The user's answer: ${blocker.settled.answer}`]
       : ['A change of the documents was drafted for it, which does not touch your Ticket after all.']),
     ...(blocker.settled?.how === 'amendment'
-      ? ['The documents were changed. Read these again:', ...blocker.settled.changed!.map((path) => `  ${join(folder, path)}`)]
+      ? [documentsChanged, ...blocker.settled.changed!.map((path) => `  ${join(folder, path)}`)]
       : []),
   ]);
 }
@@ -384,7 +384,8 @@ const amended = (state: State, ticket: Ticket) => untoldOf(state, ticket).some((
 /** What goes into the first message of a session, for a Ticket that waited for Blockers before it had one. */
 const settledBefore = (folder: string, state: State, ticket: Ticket) => [
   'Before you started, this was settled:',
-  ...settledFor(folder, state, ticket),
+  // A session that starts has read none of them yet.
+  ...settledFor(folder, state, ticket, 'These documents were changed:'),
   '',
   amended(state, ticket)
     ? 'The documents you are pointed to are as changed, so build from them and hold what you build against the answer.'
@@ -397,7 +398,7 @@ function goOn(folder: string, state: State, ticket: Ticket): string[] {
   const settled = untoldOf(state, ticket).some((blocker) => blocker.settled);
   return [
     `The factory's script, about your Ticket ${ticket.name}: go on. ${settled ? 'You were stopped by what is settled now.' : 'Nothing keeps you stopped any more.'}`,
-    ...settledFor(folder, state, ticket),
+    ...settledFor(folder, state, ticket, 'The documents were changed. Read these again:'),
     '',
     ...(ticket.sentBack
       ? [`Before you were stopped you were sent this to fix: ${ticket.sentBack}. See ${join(reportsOf(folder, ticket.name), `failure-${ticket.attempts}.txt`)}`]
@@ -610,7 +611,6 @@ const couldNot: Record<Due['kind'], string> = {
   merge: 'could not be merged',
   close: 'its tab could not be closed',
 };
-
 
 /** Does one thing that is due. False when it failed unexpectedly, which is told and keeps no other from its result. */
 async function perform(folder: string, kind: Due['kind'], name: string, skipped: Set<string>): Promise<boolean> {

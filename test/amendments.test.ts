@@ -249,6 +249,7 @@ describe('approve amendment', () => {
     expect(message).toContain(join(folder, 'docs/design.md'));
     expect(message).toContain(join(folder, 'docs/issues/05-e.md'));
     expect(message).not.toContain('unchanged');
+    expect(message).toContain('Read these again:');
     expect(ticketOf(folder, '01-a')).toMatchObject({ state: 'running', step: 'build' });
     expect(sentTo(fake, terminalOf(folder, '03-c'))).toEqual([]);
 
@@ -264,6 +265,8 @@ describe('approve amendment', () => {
     expect(first).toContain('Before you started, this was settled:');
     expect(first).toContain(join(folder, 'docs/design.md'));
     expect(first).not.toContain('unchanged');
+    expect(first).toContain('These documents were changed:');
+    expect(first).not.toContain('again:');
   });
 
   it('builds a new Ticket that repairs merged work, and Holds one that another Blocker affects', async () => {
@@ -369,6 +372,7 @@ describe('start-over', () => {
 
     const web = join(folder, 'web');
     expect(said).toContain('factory/greeting/02-b-earlier-1');
+    expect(said).toContain('without the files that git ignores');
     expect(git(web, 'show', 'factory/greeting/02-b-earlier-1:b.txt')).toBe('half done');
     expect(git(web, 'show', 'factory/greeting/02-b-earlier-1:notes/untracked.txt')).toBe('mine');
     expect(existsSync(implementer.worktree)).toBe(false);
