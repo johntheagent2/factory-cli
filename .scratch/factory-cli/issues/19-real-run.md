@@ -18,3 +18,7 @@
 - [ ] A record says what happened, how long it took, how much plan usage it took as far as that can be seen, and what went wrong
 - [ ] What went wrong is fixed, with a test where the script was at fault, or written down as a new Ticket
 - [ ] The README is corrected where the run showed it to be wrong
+
+## Comments
+
+2026-12-27: The user does not want this now. It waits until they say so. Ticket 20 no longer waits for it.

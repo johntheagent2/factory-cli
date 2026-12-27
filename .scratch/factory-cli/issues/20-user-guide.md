@@ -4,11 +4,11 @@
 
 **What to build:** A guide with which somebody new to this can take a Feature from setup to a pull request using that page alone. It is set out like the user guide of the existing factory: prerequisites, how to set it up, how to use it step by step, and what to do when something goes wrong. The README keeps the exact rules and limits, and the guide links to it.
 
-Its examples come from the real run in Ticket 19.
+Its examples come from what the script really prints in a Build on two sample repos, played without agents. The guide says that the whole workflow has not yet been run once with real agents, as Ticket 19 is put off.
 
 The plugin can also be installed once for the user, as the spec says. Until now it only loads with `--plugin-dir`, for one session at a time. For that this repo becomes a marketplace of its own, with a `.claude-plugin/marketplace.json`.
 
-**Blocked by:** 19 (Real run on two sample repos with a broken Contract)
+**Blocked by:** 18 (Push what was approved, with the PR text)
 
 **Status:** ready-for-agent
 
@@ -30,3 +30,5 @@ The plugin can also be installed once for the user, as the spec says. Until now 
 ## Comments
 
 2026-12-27: Installing the plugin was added here with the user's agreement. No Ticket had it.
+
+2026-12-27: The user wants this before Ticket 19, which they put off. So the examples no longer come from that run, and Ticket 19 corrects the guide where it shows it to be wrong.
