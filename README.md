@@ -35,6 +35,31 @@ The last three are typed in the Feature folder. `grill-with-docs` runs on `/fact
 - **The Goldfish reviews are adapted**, too different from their originals for a patch. Their originals are kept and `sources.json` marks them.
 - **No skill or agent names a skill, agent or command that the plugin does not have**, and one that calls another calls it as `factory:<name>`.
 
+## Updating the copied skills
+
+Finish a Build that is under way first, so that its agents do not change skills halfway. Then run this in the plugin's repo:
+
+```
+npm run update-skills -- --check             what changed in the originals
+npm run update-skills                        update, and commit if you say yes
+npm run update-skills -- grilling to-spec    only these, with or without --check
+```
+
+It fetches each original's repo from GitHub and compares all the skill's files, `also` included, between the recorded commit and the tip of the default branch, and shows the difference. An update takes the new original, puts `upstream/changes/<name>.patch` on top and records the new commit and version. It runs `test/skills.test.ts` on the result in a temporary copy of the last commit, shows the resulting difference and asks `Commit this? [y/N]`. Only a yes changes your files, in one commit on the current branch.
+
+These are reported and left as they were, while the other skills go on:
+
+- the patch does not apply to the new original: you are shown the changes made here and what the original changed
+- the original was moved or deleted, or holds something that is not a plain file
+- the licence files that cover it changed, or none is found
+- the skill is adapted (the Goldfish reviews)
+
+To take such a change, do it by hand: put the new files in `upstream/originals/<name>/`, adapt `skills/<name>/` (and write its patch again, unless it is adapted), set `commit` and `version` in `sources.json`, run `npm test` and commit. For a licence, also replace the copy in `upstream/licenses/`. Until the new commit is recorded, the change is reported again.
+
+It does nothing while `skills/` or `upstream/` have uncommitted changes, when an original cannot be fetched, or before `npm install`. When the skill tests fail on the result it offers no commit: update the other skills by name, and that one by hand.
+
+**The installed plugin** is read from this folder when it was installed from a marketplace that is this folder, or loaded with `--plugin-dir`. It has the update in the next session, or after `/reload-plugins`.
+
 ## The script
 
 `node <plugin>/src/factory.ts <command>`. Apart from `init`, a command finds the Feature folder from anywhere inside it.
