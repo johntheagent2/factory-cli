@@ -8,7 +8,7 @@ Use small prompts on a cheap model, because the sessions use the user's Claude p
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Each of the six assumptions has a yes or a no with what was run and what was seen, in a research note in the repo
 - [ ] The note says exactly how a session is started so that it gets a tab in the right space, takes no focus, outlives the session that started it, and still reports to it

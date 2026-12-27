@@ -8,7 +8,7 @@ It also sets up the repo itself: the typecheck and test commands, and the test h
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] `/factory:init` takes a name and repos given as a path or a URL, and clones each from its remote. The user's own checkouts are not changed
 - [ ] A repo without a remote, a name that cannot be used, and a folder that exists already are refused with the reason
