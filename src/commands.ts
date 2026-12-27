@@ -20,6 +20,7 @@ import {
   settle,
   standingOf,
   stepAfter,
+  stepAfterReport,
   takeAttempt,
   type File,
 } from './lifecycle.ts';
@@ -438,6 +439,7 @@ function ticketsOf(folder: string, state: State): Ticket[] {
     step: null,
     job: null,
     sessions: {},
+    deslop: null,
     report: null,
     failure: null,
     attempts: 0,
@@ -468,7 +470,7 @@ export async function build(given: string[]): Promise<number> {
   return 0;
 }
 
-/** The Ticket whose worktree this folder is in, for a command that its Implementer runs there. */
+/** The Ticket whose worktree this folder is in, for a command that an agent of it runs there. */
 function ticketIn(folder: string, from: string, command: string): string {
   const path = relative(join(realpathSync.native(folder), 'worktrees'), realpathSync.native(from));
   const [name] = path.split(sep);
@@ -485,7 +487,7 @@ export async function reportDone([file, ...rest]: string[]): Promise<number> {
   const worktree = worktreeOf(folder, name);
   const path = resolve(file);
 
-  const orchestrator = await updateState(folder, (state) => {
+  const { orchestrator, step } = await updateState(folder, (state) => {
     const ticket = state.tickets.find((each) => each.name === name);
     if (!ticket) throw new Refusal(`The Build has no Ticket "${name}".`);
     if (ticket.state !== 'running' || ticket.step !== 'build') {
@@ -515,14 +517,55 @@ export async function reportDone([file, ...rest]: string[]): Promise<number> {
     takeAttempt(ticket);
     ticket.sentBack = null;
     ticket.report = { path, choices, at: new Date().toISOString() };
-    ticket.step = stepAfter('build');
+    ticket.step = stepAfterReport(ticket);
     ticket.job = null;
     log(state, `${name}: reported done, ${path}`);
+    return { orchestrator: state.orchestrator, step: ticket.step };
+  });
+
+  const comes = step === 'deslop' ? 'Deslop and the checks come' : 'The checks come';
+  console.log(`${name}: your report is taken. ${comes} next, which you need not wait for. End your turn.`);
+  tellOrchestrator(orchestrator, `${name}: its Implementer reported done. Run "next".`);
+  return 0;
+}
+
+export async function deslopDone(given: string[]): Promise<number> {
+  if (given.length > 0) throw new Refusal('"deslop-done" takes no arguments.');
+  const folder = findFeatureFolder(process.cwd());
+  const name = ticketIn(folder, process.cwd(), 'deslop-done');
+  const worktree = worktreeOf(folder, name);
+
+  const orchestrator = await updateState(folder, (state) => {
+    const ticket = state.tickets.find((each) => each.name === name);
+    if (!ticket) throw new Refusal(`The Build has no Ticket "${name}".`);
+    const { deslop } = ticket;
+    if (ticket.state !== 'running' || ticket.step !== 'deslop' || !deslop || deslop.outcome !== null) {
+      throw new Refusal(`No deslop of ${name} is expected. End your turn.`);
+    }
+    const branch = workspace.ticketBranchOf(state.feature, name);
+    if (workspace.checkedOutBranch(worktree) !== branch) {
+      throw new Refusal(`The worktree is not on ${branch}. Put your commits on that branch and check it out.`);
+    }
+    const dirty = workspace.uncommitted(worktree);
+    if (dirty) throw new Refusal(`There is work that is not committed. Commit it, or remove it, and run this again:\n${dirty}`);
+    const head = workspace.headCommit(worktree);
+    if (!workspace.contains(worktree, branch, deslop.before)) {
+      throw new Refusal(
+        `Commits of the work are missing from ${branch}. Add commits only: bring back ${deslop.before} with "git merge ${deslop.before}" or "git reflog", and run this again.`,
+      );
+    }
+    deslop.after = head;
+    deslop.unhanded = false;
+    deslop.outcome = head === deslop.before ? 'unchanged' : 'kept';
+    deslop.commits = workspace.commitsBetween(worktree, deslop.before, head);
+    ticket.step = stepAfter('deslop');
+    ticket.job = null;
+    log(state, `${name}: deslop is done, ${deslop.outcome}`);
     return state.orchestrator;
   });
 
-  console.log(`${name}: your report is taken. The checks come next, which you need not wait for. End your turn.`);
-  tellOrchestrator(orchestrator, `${name}: its Implementer reported done. Run "next".`);
+  console.log(`${name}: your deslop is taken. End your turn.`);
+  tellOrchestrator(orchestrator, `${name}: its deslop is done. Run "next".`);
   return 0;
 }
 

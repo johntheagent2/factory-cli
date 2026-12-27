@@ -22,7 +22,7 @@ Here only the script starts agents. This holds also when other instructions of t
 
 - Never start an Implementer or a review yourself, neither with the Agent tool nor with Herdr.
 - Never edit code, in a clone or a worktree, and never edit the state file `factory-state.json`.
-- Never merge, and never run `report-done` or `raise-blocker`, which are the Implementer's.
+- Never merge, and never run `report-done` or `raise-blocker`, which are the Implementer's, or `deslop-done`, which is deslop's. `next` also starts deslop and drops its work when that fails, which needs nothing from you.
 - Never settle a Blocker yourself. Only the user decides.
 
 ## 1. Start

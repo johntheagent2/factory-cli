@@ -3,7 +3,7 @@ import { chmodSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
-import { blockerFile, builder, built, checksOf } from './builds.ts';
+import { blockerFile, builder, built, checksOf, deslopped } from './builds.ts';
 import { factoryFed, factoryWith, git, stateOf, tempDir, write, type Herdr } from './support.ts';
 
 const integration = 'factory/greeting/integration';
@@ -37,12 +37,14 @@ const interrupted = (fake: Herdr) => fake.calls().filter((call) => call[1] === '
 const firstMessageOf = (fake: Herdr, name: string) =>
   fake.terminals().find((each) => each.labels['factory.ticket'] === name)!.argv.at(-1)!;
 
+/** Plays each Implementer, which commits a file of its own and reports, and then its deslop. */
 async function report(folder: string, fake: Herdr, ...names: string[]) {
   for (const name of names) {
     const implementer = builder(folder, name, fake);
     implementer.commit(`${name}.txt`, `${name}\n`);
     await implementer.report();
   }
+  await deslopped(folder, fake, ...names);
 }
 
 /** Gives the hook of a Ticket's session a tool call. */
@@ -117,7 +119,8 @@ describe('raising a Blocker', () => {
     await run('next');
     await run('next');
     expect(statesOf(folder)).toEqual({ '01-a': 'paused', '02-b': 'held', '03-c': 'stopped', '04-d': 'merged' });
-    expect(fake.calls().filter((call) => call[1] === 'run')).toHaveLength(3);
+    // Three Implementers and the deslop of "04-d".
+    expect(fake.calls().filter((call) => call[1] === 'run')).toHaveLength(4);
     for (const name of ['01-a', '03-c']) expect(sentTo(fake, terminalOf(folder, name))).toEqual([]);
   });
 
@@ -370,11 +373,14 @@ describe('the fix attempts', () => {
     const implementer = builder(setup.folder, '01-a', setup.fake);
     implementer.commit('broken', '');
     await implementer.report();
+    await deslopped(setup.folder, setup.fake, '01-a');
     let tries = 0;
     /** Runs the checks on one more report. */
     const again = async () => {
       implementer.commit(`try-${++tries}.txt`, 'no\n');
       await implementer.report();
+      // After an answer deslop runs again.
+      if (ticketOf(setup.folder, '01-a').step === 'deslop') await deslopped(setup.folder, setup.fake, '01-a');
       return setup.run('next');
     };
     return { ...setup, implementer, again };

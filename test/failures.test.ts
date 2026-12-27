@@ -2,7 +2,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
-import { builder, built, checksOf } from './builds.ts';
+import { builder, built, checksOf, deslopped } from './builds.ts';
 import { commit, factoryWith, git, ok, startFactory, stateOf, write } from './support.ts';
 
 /** A Build whose first Ticket has reported a commit, so that its checks are due. No other has. */
@@ -12,6 +12,7 @@ async function reported(path = 'hello.txt', content = 'hello\n', tickets: Parame
   const implementer = builder(setup.folder, '01-say-hello', setup.fake);
   implementer.commit(path, content);
   await implementer.report();
+  await deslopped(setup.folder, setup.fake, '01-say-hello');
   return { ...setup, implementer, clone: join(setup.folder, 'web') };
 }
 
@@ -46,7 +47,8 @@ describe('a Ticket whose checks fail', () => {
     expect(git(clone, 'rev-parse', integration)).toBe(before);
     await run('next');
     expect(checksOf(folder)).toEqual(['01-say-hello']);
-    expect(fake.terminals()).toHaveLength(3);
+    // Three Implementers and the deslop of the first.
+    expect(fake.terminals()).toHaveLength(4);
     expect(await run('status')).toContain('fix attempts: 1 of 3');
   });
 });
@@ -138,7 +140,8 @@ describe('a Baseline that is not approved as it is', () => {
     expect(output).toContain('Nothing starts or merges');
     expect(output).toContain('The Spec is lapsed');
     expect(stateOf(folder).tickets[0]).toMatchObject({ state: 'running', step: 'merge' });
-    expect(fake.terminals()).toHaveLength(1);
+    // The Implementer and deslop of the first Ticket, and nothing for the second.
+    expect(fake.terminals()).toHaveLength(2);
 
     write(folder, 'docs/spec.md', spec);
     const after = await run('next');
@@ -158,6 +161,7 @@ describe('Tickets that depend on each other', () => {
     const hello = builder(folder, '02-say-hello', fake);
     hello.commit('hello.txt', 'hello\n');
     await hello.report();
+    await deslopped(folder, fake, '02-say-hello');
     const second = await run('next');
 
     expect(second).toContain('02-say-hello: merged');

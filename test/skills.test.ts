@@ -80,6 +80,7 @@ describe('the pinned skills', () => {
         'archify',
         'tdd',
         'diagnosing-bugs',
+        'deslop',
       ]),
     );
     expect(adapted.map((source) => source.skill).sort()).toEqual([

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { builder, built, checksOf } from './builds.ts';
+import { builder, built, checksOf, deslopped } from './builds.ts';
 import { commit, factoryWith, git, startFactoryWith, stateOf, write, type Herdr } from './support.ts';
 
 const integration = 'factory/greeting/integration';
@@ -18,6 +18,7 @@ async function reported(path = 'hello.txt', content = 'hello\n') {
   const implementer = builder(setup.folder, '01-say-hello', setup.fake);
   implementer.commit(path, content);
   await implementer.report();
+  await deslopped(setup.folder, setup.fake, '01-say-hello');
   return { ...setup, implementer, clone: join(setup.folder, 'web') };
 }
 

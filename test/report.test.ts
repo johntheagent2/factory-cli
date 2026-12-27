@@ -52,7 +52,7 @@ describe('report-done', () => {
 
     expect(first.code).toBe(0);
     expect(first.stdout).toContain('could not be told');
-    expect(stateOf(setup.folder).tickets[0]).toMatchObject({ step: 'checks', report: { choices: 'None' } });
+    expect(stateOf(setup.folder).tickets[0]).toMatchObject({ step: 'deslop', report: { choices: 'None' } });
     expect(setup.fake.calls().findLast((call) => call[1] === 'send')).toEqual([
       'hc',
       'send',
