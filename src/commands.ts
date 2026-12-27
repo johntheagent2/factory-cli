@@ -7,7 +7,7 @@ import * as workspace from './workspace.ts';
 import { designProblems, knownNames, readBlockerFile, readBreakdown, sectionOf } from './tickets.ts';
 import { applyBlockers, concerns, raiseBlocker, unsettled } from './blockers.ts';
 import { guardSettings, plugin, reportsOf, worktreeOf } from './sessions.ts';
-import { baselineProblems, commandsOf, halt, listed, standingLine, tellOrchestrator, ticketReport } from './next.ts';
+import { baselineProblems, commandsOf, haltStopped, listed, standingLine, tellOrchestrator, ticketReport } from './next.ts';
 import * as herdr from './herdr.ts';
 import {
   approvedFiles,
@@ -46,7 +46,7 @@ function writeSettings(folder: string, decisions: string[]): void {
 }
 
 function writeDocuments(folder: string, repos: Repo[]): void {
-  const ignored = [...repos.map(({ name }) => `/${name}/`), '/worktrees/', '/reports/', '/sessions/', '/.archify/', `/${stateName}*`];
+  const ignored = [...repos.map(({ name }) => `/${name}/`), '/worktrees/', '/reports/', '/sessions/', '/drafts/', '/.archify/', `/${stateName}*`];
   writeFileSync(join(folder, '.gitignore'), ignored.map((line) => `${line}\n`).join(''));
   mkdirSync(join(folder, 'docs/agents'), { recursive: true });
   mkdirSync(join(folder, 'docs/issues'));
@@ -67,7 +67,7 @@ function checkFeatureName(name: string): void {
 }
 
 /** What the Feature folder holds beside the clones. */
-const taken = ['.git', '.gitignore', '.claude', 'CLAUDE.md', 'docs', 'worktrees', 'reports', 'sessions', stateName];
+const taken = ['.git', '.gitignore', '.claude', 'CLAUDE.md', 'docs', 'worktrees', 'reports', 'sessions', 'drafts', stateName];
 
 /** Why the clone cannot have this folder name, if it cannot. */
 function cloneNameProblem(name: string, others: workspace.Source[]): string | null {
@@ -412,6 +412,25 @@ export async function status(given: string[]): Promise<number> {
   return 0;
 }
 
+/** A Ticket as it was read from a breakdown, not started. */
+export const unstarted = (ticket: ReturnType<typeof readBreakdown>['tickets'][number]): Ticket => ({
+  ...ticket,
+  repo: ticket.repo!,
+  state: 'waiting',
+  step: null,
+  job: null,
+  sessions: {},
+  deslop: null,
+  report: null,
+  failure: null,
+  attempts: 0,
+  sentBack: null,
+  checked: null,
+  merge: null,
+  untold: [],
+  interrupt: null,
+});
+
 /** The Tickets of the approved breakdown, none of them started. */
 function ticketsOf(folder: string, state: State): Ticket[] {
   const approved = (kind: DocumentKind) =>
@@ -432,23 +451,7 @@ function ticketsOf(folder: string, state: State): Ticket[] {
     folder,
   });
   if (problems.length > 0) throw new Refusal(`The Build cannot start:\n${listed(problems)}`);
-  return tickets.map((ticket) => ({
-    ...ticket,
-    repo: ticket.repo!,
-    state: 'waiting',
-    step: null,
-    job: null,
-    sessions: {},
-    deslop: null,
-    report: null,
-    failure: null,
-    attempts: 0,
-    sentBack: null,
-    checked: null,
-    merge: null,
-    untold: [],
-    interrupt: null,
-  }));
+  return tickets.map(unstarted);
 }
 
 export async function build(given: string[]): Promise<number> {
@@ -613,18 +616,7 @@ export async function raiseBlockerCommand([file, ...rest]: string[]): Promise<nu
   });
 
   // The Tickets are Stopped by now, so that the guard refuses while their tabs are interrupted.
-  for (const each of stopped) {
-    try {
-      await halt(folder, each);
-    } catch (error) {
-      await updateState(folder, (state) => {
-        const ticket = state.tickets.find((other) => other.name === each)!;
-        ticket.interrupt &&= { pid: null };
-        log(state, `${each}: could not be halted: ${(error as Error).message}`);
-      });
-      console.log(`${each}: could not be halted, and "next" does it. ${(error as Error).message}`);
-    }
-  }
+  await haltStopped(folder, stopped);
   tellOrchestrator(orchestrator, `${name}: its Implementer raised Blocker ${blocker.number}. Run "next".`);
   console.log(
     `${name}: Blocker ${blocker.number} is raised, and your Ticket is Paused. End your turn now. You are told the answer and go on then.`,
@@ -640,6 +632,11 @@ export async function answer([number, given, ...rest]: string[]): Promise<number
   const settled = await updateState(folder, (state) => {
     const blocker = blockerNumbered(state, number);
     if (!unsettled(blocker)) throw new Refusal(`Blocker ${blocker.number} is already answered: ${blocker.settled!.answer}`);
+    if (blocker.draft) {
+      throw new Refusal(
+        `An Amendment is drafted for Blocker ${blocker.number}. Approve it, or drop it first with "reject-amendment ${blocker.number}" and answer then.`,
+      );
+    }
     blocker.settled = { how: 'answer', answer: text, at: new Date().toISOString() };
     if (blocker.renewsAttempts) {
       Object.assign(state.tickets.find((each) => each.name === blocker.ticket)!, { attempts: 0, sentBack: null });
@@ -653,7 +650,7 @@ export async function answer([number, given, ...rest]: string[]): Promise<number
   return 0;
 }
 
-function blockerNumbered(state: State, number: string) {
+export function blockerNumbered(state: State, number: string) {
   const blocker = state.blockers.find((each) => String(each.number) === number);
   if (blocker) return blocker;
   const open = state.blockers.filter(unsettled).map((each) => each.number);
@@ -666,11 +663,16 @@ export async function showBlocker([number, ...rest]: string[]): Promise<number> 
   const blocker = blockerNumbered(state, number);
   const affected = blocker.affected.map(({ ticket, why }) => {
     const found = state.tickets.find((each) => each.name === ticket)!;
-    return `${ticket}: ${found.state}, as it ${why === 'declared' ? 'declares a name in question' : 'depends on an affected Ticket'}`;
+    const reasons = {
+      declared: 'declares a name in question',
+      amended: 'is changed by the drafted Amendment',
+      dependent: 'depends on an affected Ticket',
+    };
+    return `${ticket}: ${found.state}, as it ${reasons[why]}`;
   });
   console.log(
     [
-      `Blocker ${blocker.number}, raised by ${blocker.ticket}: ${blocker.settled ? 'answered' : 'open'}`,
+      `Blocker ${blocker.number}, raised by ${blocker.ticket}: ${blocker.settled ? (blocker.settled.how === 'amendment' ? 'settled by an Amendment' : 'answered') : 'open'}`,
       `## Problem\n${blocker.problem}`,
       `## Evidence\n${blocker.evidence}`,
       `## In question\n${blocker.inQuestion.join(', ') || 'None'}`,
@@ -678,6 +680,7 @@ export async function showBlocker([number, ...rest]: string[]): Promise<number> 
       `## Recommendation\n${blocker.recommendation.option}: ${blocker.recommendation.why}`,
       `## Affected Tickets\n${affected.join('\n') || 'None'}`,
       ...(blocker.settled ? [`## Answer\n${blocker.settled.answer}`] : []),
+      ...(blocker.settled?.changed ? [`## Changed documents\n${blocker.settled.changed.join('\n')}`] : []),
     ].join('\n\n'),
   );
   return 0;

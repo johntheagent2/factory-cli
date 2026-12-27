@@ -11,17 +11,21 @@ export const isAffected = (affected: AffectedTicket[], ticket: string) => affect
 /** Whether the Blocker keeps this Ticket waiting: it raised it, or is affected by it. */
 export const concerns = (blocker: Blocker, ticket: string) => blocker.ticket === ticket || isAffected(blocker.affected, ticket);
 
-/** The Affected Tickets: those that declare a name in question, and all that depends on them or on the raiser. */
+/**
+ * The Affected Tickets: those that declare a name in question, those `amended` in their own file, and all that depends
+ * on them or on the raiser.
+ */
 export function affectedTickets(
   tickets: Pick<Ticket, 'name' | 'dependencies' | 'provides' | 'uses'>[],
   raiser: string,
   inQuestion: string[],
+  amended: string[] = [],
 ): AffectedTicket[] {
   const named = new Set(inQuestion.map(nameKey));
   const declared = new Set(
     tickets.filter((ticket) => [...ticket.provides, ...ticket.uses].some((name) => named.has(nameKey(name)))).map((ticket) => ticket.name),
   );
-  const reached = new Set([raiser, ...declared]);
+  const reached = new Set([raiser, ...declared, ...amended]);
   for (let before = 0; before !== reached.size; ) {
     before = reached.size;
     for (const ticket of tickets) {
@@ -30,7 +34,7 @@ export function affectedTickets(
   }
   return tickets
     .filter(({ name }) => name !== raiser && reached.has(name))
-    .map(({ name }): AffectedTicket => ({ ticket: name, why: declared.has(name) ? 'declared' : 'dependent' }));
+    .map(({ name }): AffectedTicket => ({ ticket: name, why: declared.has(name) ? 'declared' : amended.includes(name) ? 'amended' : 'dependent' }));
 }
 
 /** The state of a Paused, Stopped, Held or new Ticket while only these Blockers are not settled. */

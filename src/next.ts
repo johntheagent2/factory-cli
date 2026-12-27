@@ -202,7 +202,7 @@ const openSession: Action = async (folder, name, skipped) => {
       // The answers are the Implementer's to be told.
       if (role === 'implementer' && current.untold.length > 0) {
         told = current.untold;
-        argv[argv.length - 1] += `\n\n${settledBefore(now, current).join('\n')}`;
+        argv[argv.length - 1] += `\n\n${settledBefore(folder, now, current).join('\n')}`;
       }
       const labels = labelsOf(now, current, role, session.id, space);
       terminal = herdr.startSession({ folder: worktree, parent, labels, argv });
@@ -512,42 +512,54 @@ const send: Action = async (folder, name, skipped) => {
   );
 };
 
-/** The Blockers that kept the Ticket waiting and whose answers it has not been told, each with its answer. */
-function settledFor(state: State, ticket: Ticket): string[] {
-  return state.blockers
-    .filter((blocker) => ticket.untold.includes(blocker.number))
-    .flatMap((blocker) => [
-      '',
-      `Blocker ${blocker.number}, raised by ${blocker.ticket === ticket.name ? 'you' : blocker.ticket}.`,
-      `The problem: ${blocker.problem}`,
-      // Of its own failure it has not seen the end.
-      ...(blocker.renewsAttempts && blocker.ticket === ticket.name
-        ? ['What failed last:', ...blocker.evidence.split(/\r?\n/).slice(-linesSent)]
-        : []),
-      `The user's answer: ${blocker.settled!.answer}`,
-    ]);
+/** The Blockers that stopped or held the Ticket, which its Implementer has not been told of. */
+const untoldOf = (state: State, ticket: Ticket) => state.blockers.filter((blocker) => ticket.untold.includes(blocker.number));
+
+/** What became of each of them: its answer and the documents it changed, or that it does not touch the Ticket. */
+function settledFor(folder: string, state: State, ticket: Ticket, documentsChanged: string): string[] {
+  return untoldOf(state, ticket).flatMap((blocker) => [
+    '',
+    `Blocker ${blocker.number}, raised by ${blocker.ticket === ticket.name ? 'you' : blocker.ticket}.`,
+    `The problem: ${blocker.problem}`,
+    // Of its own failure it has not seen the end.
+    ...(blocker.renewsAttempts && blocker.ticket === ticket.name
+      ? ['What failed last:', ...blocker.evidence.split(/\r?\n/).slice(-linesSent)]
+      : []),
+    ...(blocker.settled
+      ? [`The user's answer: ${blocker.settled.answer}`]
+      : ['A change of the documents was drafted for it, which does not touch your Ticket after all.']),
+    ...(blocker.settled?.how === 'amendment'
+      ? [documentsChanged, ...blocker.settled.changed!.map((path) => `  ${join(folder, path)}`)]
+      : []),
+  ]);
 }
 
+const amended = (state: State, ticket: Ticket) => untoldOf(state, ticket).some((blocker) => blocker.settled?.how === 'amendment');
+
 /** What goes into the first message of a session, for a Ticket that waited for Blockers before it had one. */
-const settledBefore = (state: State, ticket: Ticket) => [
+const settledBefore = (folder: string, state: State, ticket: Ticket) => [
   'Before you started, this was settled:',
-  ...settledFor(state, ticket),
+  // A session that starts has read none of them yet.
+  ...settledFor(folder, state, ticket, 'These documents were changed:'),
   '',
-  'The Spec, the design and the Tickets are unchanged, so hold what you build against the answer.',
+  amended(state, ticket)
+    ? 'The documents you are pointed to are as changed, so build from them and hold what you build against the answer.'
+    : 'The Spec, the design and the Tickets are unchanged, so hold what you build against the answer.',
 ];
 
 /** What an Implementer that was stopped is sent, once all the Blockers that stopped it are settled. */
 function goOn(folder: string, state: State, ticket: Ticket): string[] {
   const script = join(plugin, 'src/factory.ts');
+  const settled = untoldOf(state, ticket).some((blocker) => blocker.settled);
   return [
-    `The factory's script, about your Ticket ${ticket.name}: go on. You were stopped by what is settled now.`,
-    ...settledFor(state, ticket),
+    `The factory's script, about your Ticket ${ticket.name}: go on. ${settled ? 'You were stopped by what is settled now.' : 'Nothing keeps you stopped any more.'}`,
+    ...settledFor(folder, state, ticket, 'The documents were changed. Read these again:'),
     '',
     ...(ticket.sentBack
       ? [`Before you were stopped you were sent this to fix: ${ticket.sentBack}. See ${join(reportsOf(folder, ticket.name), `failure-${ticket.attempts}.txt`)}`]
       : []),
-    'The Spec, the design and the Tickets are unchanged. Your files are as you left them, those not committed too.',
-    `Go on in your worktree and change what the answer makes wrong. Then run the checks, commit and hand over your report again, also if you had reported before: node "${script}" report-done "<your report file>"`,
+    `${amended(state, ticket) ? '' : 'The Spec, the design and the Tickets are unchanged. '}Your files are as you left them, those not committed too.`,
+    `Go on in your worktree and change what ${amended(state, ticket) ? 'the answer and the changed documents make' : 'the answer makes'} wrong. Then run the checks, commit and hand over your report again, also if you had reported before: node "${script}" report-done "<your report file>"`,
   ];
 }
 
@@ -654,6 +666,25 @@ export async function halt(folder: string, name: string, skipped = new Set<strin
     if (left) log(now, `${name}: the tab of its deslop could not be closed: ${left}`);
     else if (current.state === 'stopped') log(now, `${name}: ${problem ? `its tab could not be interrupted: ${problem}` : 'its tab is interrupted'}`);
   });
+}
+
+/**
+ * Halts the Tickets that this command has just stopped and marked as its own to interrupt, so that a "next" does not do
+ * it too. What fails is left to a "next".
+ */
+export async function haltStopped(folder: string, names: string[]): Promise<void> {
+  for (const name of names) {
+    try {
+      await halt(folder, name);
+    } catch (error) {
+      await updateState(folder, (state) => {
+        const ticket = ticketNamed(state, name);
+        ticket.interrupt &&= { pid: null };
+        log(state, `${name}: could not be halted: ${(error as Error).message}`);
+      });
+      console.log(`${name}: could not be halted, and "next" does it. ${(error as Error).message}`);
+    }
+  }
 }
 
 /** Tells the Orchestrator in one line, which may be lost. */
@@ -887,6 +918,7 @@ const doing: Record<Job['kind'], string> = {
   resume: 'is telling its Implementer the answer',
   merge: 'is merging it',
   close: 'is closing its tab',
+  restart: 'is starting it over',
 };
 
 const indented = (text: string, by: string) => text.split(/\r?\n/).map((line) => `${by}${line}`).join('\n');
@@ -927,7 +959,7 @@ function waitsFor(state: State, ticket: Ticket, frozen: boolean): string | null 
   return before && before !== ticket ? `its turn to merge in ${ticket.repo}, after ${before.name}` : 'the merge';
 }
 
-function deslopWaitsFor(ticket: Ticket, busy: Due['kind'] | null): string {
+function deslopWaitsFor(ticket: Ticket, busy: Job['kind'] | null): string {
   const { deslop, sessions } = ticket;
   if (!deslop) return busy ? 'its deslop to be started' : '"next", to start its deslop';
   if (deslop.outcome === null) return 'the end of its deslop';

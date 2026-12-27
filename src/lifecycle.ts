@@ -192,10 +192,10 @@ export function forgetDeslop(worktree: string, branch: string, ticket: Ticket): 
 
 /**
  * Whether a deslop that has not handed over is to be cut short, as its Ticket was stopped, or has gone on since. Not
- * while a command is still starting its session.
+ * while a command is still starting its session, or is starting the Ticket over, which keeps what the deslop left.
  */
 export function deslopCutShort({ deslop, state, step, job }: Ticket, isAlive: (pid: number) => boolean): boolean {
-  if (!deslop?.unhanded || (job?.kind === 'open' && isAlive(job.pid))) return false;
+  if (!deslop?.unhanded || ((job?.kind === 'open' || job?.kind === 'restart') && isAlive(job.pid))) return false;
   return state !== 'running' || step !== 'deslop';
 }
 
@@ -210,7 +210,7 @@ export function deslopTabToClose(ticket: Ticket): boolean {
  * What is due of a Ticket at deslop. A dropped one has its worktree put back only once its tab is closed, so that
  * nothing of its session works there any more.
  */
-function dueInDeslop(ticket: Ticket, skipped: Set<string>): Job['kind'] | null {
+function dueInDeslop(ticket: Ticket, skipped: Set<string>): Due['kind'] | null {
   if (!ticket.deslop) return 'open';
   if (ticket.deslop.outcome === null) return skipped.has(skipKeys.watch(ticket)) ? null : 'watch';
   const session = ticket.sessions.deslop;
@@ -238,7 +238,7 @@ export function settle(tickets: Ticket[]): void {
 
 /** "halt" interrupts a Stopped Ticket's tab and ends what is left of its checks. */
 export interface Due {
-  kind: Job['kind'] | 'halt';
+  kind: Exclude<Job['kind'], 'restart'> | 'halt';
   ticket: Ticket;
 }
 
