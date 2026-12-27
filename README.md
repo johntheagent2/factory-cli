@@ -77,6 +77,7 @@ It does nothing while `skills/` or `upstream/` have uncommitted changes, when an
 | `build` | Starts the Build with the Tickets of the approved breakdown. On a Build that has started it changes nothing |
 | `next` | Does everything that is due, ends, and prints where every Ticket stands and whom it waits for |
 | `report-done <file>` | The Implementer's, run in its worktree: hands over the report in its report folder |
+| `guard <role> [<ticket>] --in <folder>` | The hook's: reads a tool call on its input and refuses what the role must not do |
 
 `confirm-repo` and `prove` can be run again at any time before the Build. Once it has started they are refused.
 
@@ -119,9 +120,28 @@ An Implementer is a Claude session in a tab named after its Ticket, which takes 
 | | |
 |---|---|
 | Command line | `--setting-sources project`, `--strict-mcp-config`, `--plugin-dir`, `--permission-mode auto`, `--tools`, `--session-id`, `--add-dir` for the report folder |
-| Its settings, `sessions/<ticket>-implementer.json` | No memory, attribution, connectors, synced or bundled skills, or waiting at a usage limit. No instruction files of yours, of the folders above the worktree, or of the clones and `docs/`. Writes outside the worktree and the report folder are refused, `docs/` and the clones are read without asking, and `git push` is denied. No background tasks. `FACTORY_FOLDER`, `FACTORY_ROLE` and `FACTORY_TICKET` say which session it is |
+| Its settings, `sessions/<ticket>-implementer.json` | The guard. `GIT_ALLOW_PROTOCOL=none`, unless you allowed the repo git's network access. No memory, attribution, connectors, synced or bundled skills, or waiting at a usage limit. No instruction files of yours, of the folders above the worktree, or of the clones and `docs/`. Writes outside the worktree and the report folder are refused, `docs/` and the clones are read without asking, and `git push` is denied. No background tasks. `FACTORY_FOLDER`, `FACTORY_ROLE` and `FACTORY_TICKET` say which session it is |
 
-What the command line and the settings cannot do, unlike the factory: the session's environment is that of Herdr, so `ANTHROPIC_*` and `CLAUDE*` variables set there reach it, and it signs in as you do. Git's network access is not turned off yet.
+What the command line and the settings cannot do, unlike the factory: the session's environment is that of Herdr, so `ANTHROPIC_*` and `CLAUDE*` variables set there reach it, and it signs in as you do.
+
+## What the guard refuses
+
+`init` puts a hook into `.claude/settings.json` of the Feature folder, for the Orchestrator, and each tab gets one in its own settings. It runs `guard` before every tool call, also those of subagents. No other session has it: the plugin brings no hooks. The role and the Ticket are in the hook's command line, so nothing missing turns an agent into the Orchestrator. It never allows a call: one it has nothing against goes on to Claude Code's own permissions. A refusal says what was refused, why, and what to do instead.
+
+| Role | Refused |
+|---|---|
+| Every role | A push in any form (`git push`, `send-pack`, `subtree push`, an alias for it), any `gh`, naming `GIT_ALLOW_PROTOCOL` in a command, and changing the state file or its lock, by an edit or a shell command. Reading it is fine |
+| Every role but the Orchestrator | The decisions (`approve`, `confirm-repo`), `init`, `open`, `build` and `next`, worktree tools and `RemoteTrigger` |
+| `orchestrator` | `report-done`. Edits, writing commands and git commands that change something, in the clones, the worktrees and `sessions/` |
+| `implementer`, `deslop` | Edits outside the worktree and the Ticket's report folder. Shell commands that write and name a place outside them, `git` or `cd` elsewhere, and naming the rest of the Feature folder in anything but a command that reads |
+| `reviewer` | Edits outside the report folder. Redirections and writing programs that go elsewhere, `--write` and `--fix`, code that writes, git commands other than those that read, and script commands other than `status`, `show` and `report-…` |
+
+The Orchestrator's decisions stay under the "ask" rule: the guard says nothing about them there. `deslop` and `reviewer` have rules but no session yet.
+
+- **It fails closed.** A call or a role it cannot read is refused (exit code 2), and the hook is set to `onFailure: "block"`, so a hook that cannot start, crashes or takes more than 30 seconds blocks the call. That needs Claude Code 2.1.295 or later. The settings name Node and the plugin by their full paths: if either moves, every call is refused until the path is right again.
+- **Text is not a command.** Quoted words, heredocs, here-strings, comments and git's messages may mention a push or hold a `>`. A file's content is never looked at.
+- **It is a guardrail, not a boundary.** A script file, a command built from variables, code that starts a program, a junction, or a tool of an MCP server gets past it.
+- **Not covered:** the tools that the sessions in tabs do not have, such as `Workflow`, `CronCreate`, `REPL`, `CodeHost` and MCP tools.
 
 ## Your decisions
 

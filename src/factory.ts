@@ -1,5 +1,7 @@
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
-import { approve, build, init, next, open, prove, recordRepo, reportDone, show, status } from './commands.ts';
+
+// Each module is loaded only by the command that needs it: the guard runs on every tool call of an agent.
+const script = () => import('./commands.ts');
 import { Refusal } from './refusal.ts';
 
 interface Command {
@@ -19,7 +21,7 @@ const commands: Record<string, Command> = {
   init: {
     usage: 'init <name> <repo>... [--in <folder>]',
     options: { in: { type: 'string' } },
-    run: (args, flags) => init(args, flags, decisions),
+    run: async (args, flags) => (await script()).init(args, flags, decisions),
   },
   'confirm-repo': {
     usage:
@@ -34,16 +36,21 @@ const commands: Record<string, Command> = {
       test: { type: 'string' },
     },
     decision: true,
-    run: recordRepo,
+    run: async (args, flags) => (await script()).recordRepo(args, flags),
   },
-  prove: { usage: 'prove', options: {}, run: prove },
-  open: { usage: 'open', options: {}, run: open },
-  status: { usage: 'status', options: {}, run: status },
-  build: { usage: 'build', options: {}, run: build },
-  next: { usage: 'next', options: {}, run: next },
-  'report-done': { usage: 'report-done <file>', options: {}, run: reportDone },
-  show: { usage: 'show <spec|design|breakdown>', options: {}, run: show },
-  approve: { usage: 'approve <spec|design|breakdown> <fingerprint>', options: {}, decision: true, run: approve },
+  prove: { usage: 'prove', options: {}, run: async (args) => (await script()).prove(args) },
+  open: { usage: 'open', options: {}, run: async (args) => (await script()).open(args) },
+  status: { usage: 'status', options: {}, run: async (args) => (await script()).status(args) },
+  build: { usage: 'build', options: {}, run: async (args) => (await script()).build(args) },
+  next: { usage: 'next', options: {}, run: async (args) => (await script()).next(args) },
+  'report-done': { usage: 'report-done <file>', options: {}, run: async (args) => (await script()).reportDone(args) },
+  show: { usage: 'show <spec|design|breakdown>', options: {}, run: async (args) => (await script()).show(args) },
+  approve: { usage: 'approve <spec|design|breakdown> <fingerprint>', options: {}, decision: true, run: async (args) => (await script()).approve(args) },
+  guard: {
+    usage: 'guard <orchestrator|implementer|deslop|reviewer> [<ticket>] --in <folder>',
+    options: { in: { type: 'string' } },
+    run: async (args, flags) => (await import('./guard.ts')).guard(args, flags, { names: Object.keys(commands), decisions }),
+  },
 };
 
 const decisions = Object.keys(commands).filter((name) => commands[name].decision);

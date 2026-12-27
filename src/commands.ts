@@ -7,7 +7,7 @@ import { runChecks } from './checks.ts';
 import { createState, findFeatureFolder, isAlive, readState, log, stateName, updateState, type Commands, type DocumentKind, type Repo, type State, type Ticket } from './state.ts';
 import * as workspace from './workspace.ts';
 import { designProblems, readBreakdown, sectionOf } from './tickets.ts';
-import { implementerArgv, plugin, reportsOf, worktreeOf } from './sessions.ts';
+import { guardSettings, implementerArgv, plugin, reportsOf, worktreeOf } from './sessions.ts';
 import * as herdr from './herdr.ts';
 import {
   approvedFiles,
@@ -38,13 +38,13 @@ const instructions = {
   'docs/agents/domain.md': 'domain.md',
 };
 
-/** The settings of the Orchestrator, under which Claude Code asks the user for each of these commands. */
+/** The settings of the Orchestrator: the guard, and for each of these commands Claude Code asks the user. */
 function writeSettings(folder: string, decisions: string[]): void {
   // Anywhere in the line, as a rule that starts with the program is passed by `bash -c "..."`, and with nothing before
   // the name, so that a quoted one is asked about too.
   const ask = decisions.flatMap((name) => ['Bash', 'PowerShell'].map((shell) => `${shell}(*factory.ts*${name}*)`));
   mkdirSync(join(folder, '.claude'));
-  writeFileSync(join(folder, '.claude/settings.json'), `${JSON.stringify({ permissions: { ask } }, null, 2)}\n`);
+  writeFileSync(join(folder, '.claude/settings.json'), `${JSON.stringify({ permissions: { ask }, ...guardSettings(folder, 'orchestrator') }, null, 2)}\n`);
 }
 
 function writeDocuments(folder: string, repos: Repo[]): void {
