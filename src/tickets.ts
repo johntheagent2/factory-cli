@@ -376,3 +376,41 @@ export function readBreakdown({ tickets: files, spec, design, repos, folder }: B
   }
   return { tickets, problems };
 }
+
+/** What a Reviewer hands over, and what is wrong with the file. `open` are the numbers of the findings that were open. */
+export function readReviewFile(markdown: string, open: string[]) {
+  const problems: string[] = [];
+  const titled = (heading: string) => {
+    const lines = sectionOf(markdown, heading);
+    const found = sections(lines ?? [], 3).map((each) => ({ title: each.heading, text: each.lines.join('\n').trim() }));
+    const none = /^none\.?$/i.test(lines?.join('\n').trim() ?? '');
+    if (!none && (found.length === 0 || found.some((each) => !each.text))) {
+      problems.push(`The file needs a section "## ${heading}" with a "### <title>" and its text for each, or "None".`);
+    }
+    return found;
+  };
+  const mustFix = titled('Must fix');
+  const notes = titled('Notes');
+  const earlier = numbered(sectionOf(markdown, 'Earlier findings') ?? [], ['settled', 'open']);
+  for (const id of open) {
+    if (!earlier.has(id)) {
+      problems.push(`Say in "## Earlier findings" what became of ${id}: "${id}: settled, <why>" or "${id}: open, <why>".`);
+    }
+  }
+  return { mustFix, notes, earlier, problems };
+}
+
+/** The lines "1.2: <word>, <text>" of a section, by their numbers. A line that is none goes on the one before it. */
+export function numbered<Word extends string>(lines: string[], words: Word[]): Map<string, { how: Word; text: string }> {
+  const found = new Map<string, { how: Word; text: string }>();
+  const start = new RegExp(`^\\s*(?:[-*+]\\s+)?\\**(\\d+\\.\\d+)\\**\\s*:\\s*(${words.join('|')})\\b\\s*[,:]\\s*(\\S.*)$`, 'i');
+  let last: { how: Word; text: string } | undefined;
+  for (const line of lines) {
+    const match = start.exec(line);
+    if (match) {
+      last = { how: match[2]!.toLowerCase() as Word, text: match[3]!.trim() };
+      found.set(match[1]!, last);
+    } else if (last && line.trim()) last.text += `\n${line.trim()}`;
+  }
+  return found;
+}

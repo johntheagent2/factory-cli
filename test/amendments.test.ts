@@ -3,7 +3,7 @@ import { chmodSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
-import { builder, built, deslopped, deslopper } from './builds.ts';
+import { builder, built, deslopped, deslopper, reviewer } from './builds.ts';
 import { design, spec, ticket } from './documents.ts';
 import { factoryFed, factoryWith, git, startFactoryWith, stateOf, write, type Herdr } from './support.ts';
 
@@ -346,8 +346,11 @@ describe('approve amendment', () => {
     const { folder, fake, run } = await raised({ '01-a': {}, '02-b': {} });
     draft(folder, 'docs/design.md', changed());
     await run('approve', 'amendment', '1', await propose(run), 'x');
-    write(folder, 'docs/design.md', changed('It is sly.'));
     await report(folder, fake, '02-b');
+    // Its review is handed over before the document is changed, so that only the merge is left.
+    await factoryWith(fake.env, folder, 'next');
+    write(folder, 'docs/design.md', changed('It is sly.'));
+    await reviewer(folder, '02-b', fake).review();
 
     await run('next');
     await run('next');

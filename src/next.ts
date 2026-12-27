@@ -21,7 +21,7 @@ import {
   type Ticket,
 } from './state.ts';
 import * as workspace from './workspace.ts';
-import { labelsOf, plugin, reportsOf, sessionArgv, tabName, worktreeOf } from './sessions.ts';
+import { labelsOf, plugin, reportsOf, reviewerPointers, sessionArgv, tabName, worktreeOf } from './sessions.ts';
 import * as herdr from './herdr.ts';
 import { concerns, raiseBlocker, unsettled, applyBlockers } from './blockers.ts';
 import {
@@ -33,6 +33,10 @@ import {
   deslopCutShort,
   due,
   fixAttempts,
+  fixRounds,
+  openFindings,
+  stepAfterChecks,
+  takeRound,
   forgetDeslop,
   mergingIn,
   placesTaken,
@@ -76,10 +80,11 @@ const ticketNamed = (state: State, name: string) => state.tickets.find((ticket) 
 const marked = (ticket: Ticket, kind: Due['kind']) => ticket.job?.kind === kind && ticket.job.pid === process.pid;
 
 /** The role of the agent that a Ticket has at work at this Step. */
-const roleAt = (step: Ticket['step']): AgentRole => (step === 'deslop' ? 'deslop' : 'implementer');
+const roleAt = (step: Ticket['step']): AgentRole =>
+  step === 'deslop' ? 'deslop' : step === 'review' ? 'reviewer' : 'implementer';
 
 /** How an agent of a Ticket is spoken of. */
-const agentName: Record<AgentRole, string> = { implementer: 'its Implementer', deslop: 'its deslop' };
+const agentName: Record<AgentRole, string> = { implementer: 'its Implementer', deslop: 'its deslop', reviewer: 'its Reviewer' };
 
 const newSession = () => ({ id: randomUUID(), terminal: null, tab: null, closed: false });
 
@@ -104,6 +109,10 @@ function claim(state: State, { kind, ticket }: Due): void {
   if (newDeslop) {
     ticket.sessions.deslop = newSession();
     log(state, `${ticket.name}: opening a tab for its deslop`);
+  }
+  if (kind === 'open' && ticket.step === 'review' && !ticket.sessions.reviewer) {
+    ticket.sessions.reviewer = newSession();
+    log(state, `${ticket.name}: opening a tab for its Reviewer`);
   }
   // Before it is sent, so that a report that answers it is taken, also when this command is ended.
   if (kind === 'send') ticket.step = stepWhenFailed;
@@ -143,9 +152,43 @@ async function beginDeslop(folder: string, name: string): Promise<boolean> {
   return !dirty;
 }
 
+/**
+ * Records that a reading begins, before the Reviewer is asked. A worktree that is not as it was checked goes back to the
+ * checks, which send its changes to the Implementer, as the review of it would be refused.
+ */
+async function beginReading(folder: string, name: string): Promise<boolean> {
+  const worktree = worktreeOf(folder, name);
+  const dirty = workspace.uncommitted(worktree);
+  const head = workspace.headCommit(worktree);
+  return updateState(folder, (now) => {
+    const ticket = ticketNamed(now, name);
+    // A Blocker may have come since it was claimed.
+    if (ticket.state !== 'running' || ticket.step !== 'review') {
+      if (ticket.job?.pid === process.pid) ticket.job = null;
+      return false;
+    }
+    if (dirty || head !== ticket.checked?.commit) {
+      Object.assign(ticket, { step: stepWhenMoved, checked: null, job: null });
+      // One that was to be started for this is started after the checks.
+      if (!ticket.sessions.reviewer?.terminal) delete ticket.sessions.reviewer;
+      log(now, `${name}: its worktree is not as it was checked, so the checks run again before its review`);
+      say(name, 'its worktree is not as it was checked, so the checks run again before its review');
+      return false;
+    }
+    ticket.review ??= { reading: null, read: null, readings: 0, due: true, findings: [], notes: [], rounds: 0, send: null, judge: false, accepted: null };
+    ticket.review.reading = { head };
+    return true;
+  });
+}
+
 /** Forgets a session that could not be started, so that a later "next" starts over. */
 function withdraw(ticket: Ticket, role: AgentRole): void {
   if (role === 'implementer') Object.assign(ticket, { state: 'ready', step: null, job: null, sessions: {} });
+  else if (role === 'reviewer') {
+    delete ticket.sessions.reviewer;
+    if (ticket.review) ticket.review.reading = null;
+    ticket.job = null;
+  }
   // A Stopped Ticket keeps its Step and its Implementer's session.
   else {
     delete ticket.sessions[role];
@@ -196,6 +239,9 @@ const openSession: Action = async (folder, name, skipped) => {
       }
       if (role === 'deslop' && !(await beginDeslop(folder, name))) {
         say(name, 'its worktree has changes that are not committed, so there is no deslop before they are dealt with');
+        return;
+      }
+      if (role === 'reviewer' && !(await beginReading(folder, name))) {
         return;
       }
       const argv = sessionArgv(folder, now, current, role, session.id);
@@ -365,6 +411,8 @@ const dropDeslop = (folder: string, name: string, failure: Failure) =>
     const ticket = ticketNamed(now, name);
     if (!marked(ticket, 'checks') || ticket.state !== 'running' || ticket.step !== 'checks') return false;
     Object.assign(ticket.deslop!, { outcome: 'dropped', reason: `${failure.reason} with its changes`, again: null });
+    // The Reviewer has not read the work without them.
+    if (ticket.review) ticket.review.due = true;
     log(now, `${name}: ${ticket.deslop!.reason}, so the checks run without them`);
     return true;
   });
@@ -415,7 +463,7 @@ const check: Action = async (folder, name) => {
       return failure.reason;
     }
     ticket.checked = { base, commit: head! };
-    ticket.step = stepAfter('checks');
+    ticket.step = stepAfterChecks(ticket);
     log(now, `${name}: the checks passed on ${head}`);
     return 'the checks passed';
   });
@@ -472,10 +520,134 @@ function deliver(terminal: string, message: () => string): string {
   }
 }
 
-/** Sends the failure to the Implementer in the session it has. It takes an attempt only once it is sent. */
-const send: Action = async (folder, name, skipped) => {
+/** The findings that are open, as the Implementer is given them. */
+export function writeFindings(folder: string, ticket: Ticket): string {
+  const file = join(reportsOf(folder, ticket.name), `to-fix-${ticket.review!.readings}.md`);
+  const text = openFindings(ticket).map(({ id, title, text, answer, why }) =>
+    [
+      `## ${id}: ${title}`,
+      text,
+      ...(answer ? [`The Implementer's answer: ${answer.how}, ${answer.text}`] : []),
+      ...(why ? [`The Reviewer holds it open: ${why}`] : []),
+    ].join('\n\n'),
+  );
+  writeFileSync(file, `${text.join('\n\n')}\n`);
+  return file;
+}
+
+/** What the Implementer is told to do about findings. */
+function answering(ticket: Ticket): string[] {
+  const ids = openFindings(ticket).map((finding) => finding.id);
+  return [
+    'Fix each in your worktree and commit, or dispute it with a reason. Do not make the code worse to please a finding.',
+    `Your next report needs a section "## Findings" with a line for each (${ids.join(', ')}): "${ids[0]}: fixed, <how>" or "${ids[0]}: disputed, <why>".`,
+  ];
+}
+
+/** Sends the Implementer the findings that are to be fixed. It takes a Fix round only once they are sent. */
+async function sendFindings(folder: string, state: State, ticket: Ticket, skipped: Set<string>): Promise<void> {
+  const { name, review } = ticket;
+  const round = review!.rounds + 1;
+  const script = join(plugin, 'src/factory.ts');
+  const problem = deliver(ticket.sessions.implementer!.terminal!, () => {
+    justSent.add(name);
+    return [
+      `The factory's script, about your Ticket ${name}: its Reviewer found what must be fixed, Fix round ${round} of ${fixRounds}.`,
+      `The findings: ${review!.send}`,
+      ...answering(ticket),
+      `Then commit and hand over your report again: node "${script}" report-done "<your report file>"`,
+    ].join('\n');
+  });
+  if (problem) skipped.add(name);
+  await updateState(folder, (now) => {
+    const current = ticketNamed(now, name);
+    if (!marked(current, 'send')) return;
+    current.job = null;
+    if (problem) return;
+    takeRound(current);
+    if (current.state === 'stopped') current.interrupt = { pid: null };
+    log(now, `${name}: its findings are sent to its Implementer, as Fix round ${round}`);
+  });
+  say(
+    name,
+    problem
+      ? `its findings are not sent, as ${problem}. "next" tries again when it is run again.`
+      : `its findings are sent to its Implementer, as Fix round ${round} of ${fixRounds}`,
+  );
+}
+
+/** What the Reviewer is told when it is to read again. */
+function readAgain(folder: string, state: State, ticket: Ticket): string[] {
+  const { read, readings } = ticket.review!;
+  const worktree = worktreeOf(folder, ticket.name);
+  const head = `The factory's script, about your Ticket ${ticket.name}: read again.`;
+  // A reading that was cut short has handed nothing over.
+  if (!read) return [head, 'Your reading does not count, so read it from the start.', ...reviewerPointers(folder, state, ticket)];
+  const settled = state.blockers.filter(
+    (blocker) => blocker.settled && blocker.settled.at > read.at && concerns(blocker, ticket.name),
+  );
+  const open = openFindings(ticket);
+  // Those answered since the last reading.
+  const answers = open.filter((finding) => !finding.unanswered);
+  return [
+    head,
+    ...(workspace.holds(worktree, read.head)
+      ? ['The commits since your last reading:', ...workspace.commitsBetween(worktree, read.head, 'HEAD').map((line) => `  ${line}`)]
+      : [`The commit you read last, ${read.head}, is not in the branch any more, as deslop's commits were dropped: git diff ${read.head} HEAD`]),
+    ...(answers.length > 0
+      ? ["The Implementer's answers:", ...answers.map(({ id, answer }) => `  ${id}: ${answer!.how}, ${answer!.text}`)]
+      : []),
+    ...(settled.length > 0 ? ['Settled since:', ...settled.flatMap((blocker) => blockerAnswer(folder, blocker))] : []),
+    ...(open.length > 0
+      ? [
+          `Open, after ${readings} reading(s), and to be judged in "## Earlier findings":`,
+          ...open.map(({ id, title }) => `  ${id}: ${title}`),
+        ]
+      : []),
+    ...reviewerPointers(folder, state, ticket),
+  ];
+}
+
+const blockerAnswer = (folder: string, blocker: Blocker) => [
+  `Blocker ${blocker.number}: ${blocker.problem}`,
+  `The user's answer: ${blocker.settled!.answer}`,
+  ...(blocker.settled!.how === 'amendment'
+    ? ['The documents were changed. Read these again:', ...blocker.settled!.changed!.map((path) => `  ${join(folder, path)}`)]
+    : []),
+];
+
+/** Asks the Reviewer, in the session it has, to read again. */
+const ask: Action = async (folder, name, skipped) => {
+  const release = (change: (current: Ticket) => void) =>
+    updateState(folder, (now) => {
+      const current = ticketNamed(now, name);
+      if (!marked(current, 'review')) return;
+      current.job = null;
+      change(current);
+    });
+  if (!(await beginReading(folder, name))) {
+    await release(() => {});
+    return;
+  }
   const state = await readState(folder);
   const ticket = ticketNamed(state, name);
+  const problem = deliver(ticket.sessions.reviewer!.terminal!, () => {
+    justSent.add(name);
+    return readAgain(folder, state, ticket).join('\n');
+  });
+  if (problem) skipped.add(name);
+  await release((current) => {
+    if (problem) current.review!.reading = null;
+    else if (current.state === 'stopped') current.interrupt = { pid: null };
+  });
+  say(name, problem ? `its Reviewer is not asked to read again, as ${problem}. "next" tries again when it is run again.` : 'its Reviewer reads again');
+};
+
+/** Sends the failure to the Implementer in the session it has. It takes an attempt only once it is sent. */
+export const send: Action = async (folder, name, skipped) => {
+  const state = await readState(folder);
+  const ticket = ticketNamed(state, name);
+  if (!ticket.failure && ticket.review?.send && ticket.state === 'running') return sendFindings(folder, state, ticket, skipped);
   // Its report may have come since it was claimed, or a Blocker may have stopped it.
   if (!ticket.failure || ticket.state !== 'running') {
     await updateState(folder, (now) => {
@@ -512,6 +684,11 @@ const send: Action = async (folder, name, skipped) => {
   );
 };
 
+const raisedBy = ({ ticket: raiser, from }: Blocker, ticket: Ticket) => {
+  if (raiser !== ticket.name) return `raised by ${raiser}`;
+  return from === 'reviewer' ? 'raised by your Reviewer' : from === 'orchestrator' ? 'raised over the findings of your Reviewer' : 'raised by you';
+};
+
 /** The Blockers that stopped or held the Ticket, which its Implementer has not been told of. */
 const untoldOf = (state: State, ticket: Ticket) => state.blockers.filter((blocker) => ticket.untold.includes(blocker.number));
 
@@ -519,7 +696,7 @@ const untoldOf = (state: State, ticket: Ticket) => state.blockers.filter((blocke
 function settledFor(folder: string, state: State, ticket: Ticket, documentsChanged: string): string[] {
   return untoldOf(state, ticket).flatMap((blocker) => [
     '',
-    `Blocker ${blocker.number}, raised by ${blocker.ticket === ticket.name ? 'you' : blocker.ticket}.`,
+    `Blocker ${blocker.number}, ${raisedBy(blocker, ticket)}.`,
     `The problem: ${blocker.problem}`,
     // Of its own failure it has not seen the end.
     ...(blocker.renewsAttempts && blocker.ticket === ticket.name
@@ -555,6 +732,9 @@ function goOn(folder: string, state: State, ticket: Ticket): string[] {
     `The factory's script, about your Ticket ${ticket.name}: go on. ${settled ? 'You were stopped by what is settled now.' : 'Nothing keeps you stopped any more.'}`,
     ...settledFor(folder, state, ticket, 'The documents were changed. Read these again:'),
     '',
+    ...(openFindings(ticket).length > 0
+      ? [`Findings of your Reviewer are open: ${writeFindings(folder, ticket)}`, ...answering(ticket), '']
+      : []),
     ...(ticket.sentBack
       ? [`Before you were stopped you were sent this to fix: ${ticket.sentBack}. See ${join(reportsOf(folder, ticket.name), `failure-${ticket.attempts}.txt`)}`]
       : []),
@@ -586,6 +766,8 @@ const resume: Action = async (folder, name, skipped) => {
     current.job = null;
     if (problem) return;
     current.untold = current.untold.filter((number) => !ticket.untold.includes(number));
+    // The message named the findings.
+    takeRound(current);
     if (current.state === 'stopped') current.interrupt = { pid: null };
     log(now, `${name}: the answers are sent to its Implementer`);
   });
@@ -641,13 +823,16 @@ export async function halt(folder: string, name: string, skipped = new Set<strin
   if (ticket.state !== 'running' && ticket.job?.command) endCommands(ticket.job.command);
   let problem = '';
   if (ticket.interrupt && ticket.state === 'stopped') {
-    const { id, terminal: recorded } = ticket.sessions.implementer!;
-    try {
-      // A command that was ended may have started the session without recording it.
-      const terminal = recorded ?? herdr.terminalLabelled('factory.session', id);
-      if (terminal) problem = interruptAt(terminal);
-    } catch (error) {
-      problem = (error as Error).message;
+    const { implementer, reviewer } = ticket.sessions;
+    // At review its Reviewer is the one at work.
+    for (const { id, terminal: recorded } of [implementer!, ...(ticket.step === 'review' && reviewer ? [reviewer] : [])]) {
+      try {
+        // A command that was ended may have started the session without recording it.
+        const terminal = recorded ?? herdr.terminalLabelled('factory.session', id);
+        if (terminal) problem ||= interruptAt(terminal);
+      } catch (error) {
+        problem ||= (error as Error).message;
+      }
     }
     if (problem) {
       say(name, `its tab could not be interrupted, and the guard refuses all but reading there. ${problem}\n"next" tries again.`);
@@ -816,6 +1001,7 @@ const actions: Record<Due['kind'], Action> = {
   watch,
   putback: putBack,
   checks: check,
+  review: ask,
   send,
   resume,
   merge,
@@ -829,6 +1015,7 @@ const couldNot: Record<Due['kind'], string> = {
   watch: 'its deslop could not be looked at',
   putback: 'its worktree could not be put back to before deslop',
   checks: 'the checks could not be run',
+  review: 'its Reviewer could not be asked',
   send: 'its failure could not be sent',
   resume: 'the answer could not be sent',
   halt: 'its tab could not be interrupted',
@@ -900,9 +1087,10 @@ export async function next(given: string[]): Promise<number> {
   }
 
   const state = await readState(folder);
-  for (const { name, job } of state.tickets) {
+  for (const { name, job, failure, review } of state.tickets) {
     if (!job || job.pid === process.pid || !isAlive(job.pid)) continue;
-    say(name, `left to another "next" (process ${job.pid}), which ${doing[job.kind]}`);
+    const what = job.kind === 'send' && !failure && review?.send ? 'is sending its findings to its Implementer' : doing[job.kind];
+    say(name, `left to another "next" (process ${job.pid}), which ${what}`);
   }
   console.log(ticketReport(folder, state));
   return failed ? 1 : 0;
@@ -914,6 +1102,7 @@ const doing: Record<Job['kind'], string> = {
   watch: 'is looking at its deslop',
   putback: 'is putting its worktree back',
   checks: 'runs its checks',
+  review: 'is asking its Reviewer',
   send: 'is sending its failure to its Implementer',
   resume: 'is telling its Implementer the answer',
   merge: 'is merging it',
@@ -950,10 +1139,19 @@ function waitsFor(state: State, ticket: Ticket, frozen: boolean): string | null 
   }
   if (ticket.failure) return `"next", to raise a Blocker, as ${ticket.failure.reason}`;
   if (ticket.step === 'build') {
+    if (ticket.review?.send) return busy ? 'the findings to be sent to its Implementer' : '"next", to send the findings to its Implementer';
+    if (openFindings(ticket).some((finding) => finding.unanswered)) return "the Implementer's report, with an answer to each finding";
     return ticket.sentBack ? `the Implementer's report, as it was sent back: ${ticket.sentBack}` : "the Implementer's report";
   }
   if (ticket.step === 'deslop') return deslopWaitsFor(ticket, busy);
   if (ticket.step === 'checks') return busy ? 'the checks, which are running' : '"next", to run the checks';
+  if (ticket.step === 'review') {
+    if (ticket.review?.judge) return 'your judgement, as findings are left after the last Fix round: accept-review or escalate-review';
+    if (ticket.review?.reading) return 'the end of its review';
+    if (frozen) return approvals;
+    if (!ticket.sessions.reviewer?.terminal) return busy ? 'its Reviewer to be started' : '"next", to start its Reviewer';
+    return busy ? 'its Reviewer to be asked' : '"next", to ask its Reviewer to read again';
+  }
   if (frozen) return approvals;
   const before = mergingIn(state.tickets, ticket.repo, isAlive);
   return before && before !== ticket ? `its turn to merge in ${ticket.repo}, after ${before.name}` : 'the merge';
@@ -973,6 +1171,23 @@ function deslopLines({ deslop }: Ticket): string[] {
   if (deslop?.outcome !== 'dropped') return [];
   const again = deslop.again ? ". The checks fail without it too, and it runs again after the next report" : '';
   return [`deslop: dropped, as ${deslop.reason}${again}`];
+}
+
+/** The notes of the Reviewer, what was left for the Orchestrator to judge, and what it accepted. */
+function reviewLines(ticket: Ticket): string[] {
+  const { review } = ticket;
+  if (!review) return [];
+  const left = openFindings(ticket).flatMap(({ id, title, text, answer, why }) => [
+    `  ${id}: ${title}`,
+    indented(text, '    '),
+    ...(answer ? [indented(`the Implementer: ${answer.how}, ${answer.text}`, '    ')] : []),
+    ...(why ? [indented(`the Reviewer: open, ${why}`, '    ')] : []),
+  ]);
+  return [
+    ...(review.judge ? ['findings left to judge:', ...left] : []),
+    ...(review.accepted ? [`review accepted by the Orchestrator: ${review.accepted}`] : []),
+    ...review.notes.map(({ title, text }) => `review note: ${title}: ${text.replace(/\s*\n\s*/g, ' ')}`),
+  ];
 }
 
 /** What may need somebody about a session that has not reported. One that is `owed` a turn may still be at "done". */
@@ -1045,7 +1260,15 @@ export function ticketReport(folder: string, state: State): string {
       const problem = sessionProblem(deslop.terminal, false, '"deslop-done"');
       if (problem) report.push(`    session: ${problem}`);
     }
+    const reviewer = ticket.sessions.reviewer;
+    if (ticket.state === 'running' && ticket.step === 'review' && !ticket.review?.judge && reviewer?.terminal) {
+      // One that has not been asked has finished its last turn.
+      const owed = !ticket.review?.reading || justSent.has(ticket.name);
+      const problem = sessionProblem(reviewer.terminal, owed, '"report-review"');
+      if (problem) report.push(`    session: ${problem}`);
+    }
     report.push(...deslopLines(ticket).map((line) => `    ${line}`));
+    report.push(...reviewLines(ticket).map((line) => indented(line, '    ')));
     if (ticket.report) report.push(`    choices made alone:\n${indented(ticket.report.choices, '      ')}`);
   }
   return report.join('\n');

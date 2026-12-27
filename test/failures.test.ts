@@ -2,7 +2,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
-import { builder, built, checksOf, deslopped } from './builds.ts';
+import { builder, built, checksOf, deslopped, reviewer } from './builds.ts';
 import { commit, factoryWith, git, ok, startFactory, stateOf, write } from './support.ts';
 
 /** A Build whose first Ticket has reported a commit, so that its checks are due. No other has. */
@@ -69,14 +69,16 @@ describe('the merge', () => {
   });
 
   it('takes the merged result of the integration branch and the Ticket, and checks again when the branch moved', async () => {
-    const { folder, clone, fake } = await reported();
+    const { folder, clone, fake, run } = await reported();
     write(folder, '../hold', '');
     const running = factoryWith(fake.env, folder, 'next');
     await until(() => checksOf(folder).length === 1);
     moveIntegration(clone, folder, 'other.txt', 'other\n');
     rmSync(join(folder, '../hold'));
 
-    const { stdout } = await running;
+    await running;
+    // The merge finds that the branch moved, and the checks after it do not bring the Reviewer back.
+    const stdout = await run('next');
 
     expect(stdout).toContain('moved since its checks');
     expect(checksOf(folder)).toEqual(['01-say-hello', '01-say-hello']);
@@ -113,7 +115,7 @@ describe('next beside another command', () => {
   });
 
   it('moves nothing on when the worktree has another commit than the one that was checked', async () => {
-    const { folder, fake, implementer } = await reported();
+    const { folder, fake, run, implementer } = await reported();
     write(folder, '../hold', '');
     const running = factoryWith(fake.env, folder, 'next');
     await until(() => checksOf(folder).length === 1);
@@ -123,6 +125,7 @@ describe('next beside another command', () => {
     const { stdout } = await running;
 
     expect(stdout).toContain('their result is dropped');
+    await run('next');
     expect(git(join(folder, 'web'), 'show', `${integration}:more.txt`)).toBe('more');
     expect(checksOf(folder).slice(0, 2)).toEqual(['01-say-hello', '01-say-hello']);
   });
@@ -133,15 +136,18 @@ describe('a Baseline that is not approved as it is', () => {
     const waiting = { '01-say-hello': {}, '02-wave': { 'Blocked by': '01' } };
     const { folder, run, fake } = await reported('hello.txt', 'hello\n', waiting);
     const spec = readFileSync(join(folder, 'docs/spec.md'), 'utf8');
+    // Its review is handed over before the Spec is changed, so that only the merge is left.
+    await factoryWith(fake.env, folder, 'next');
     write(folder, 'docs/spec.md', `${spec}\nMore.\n`);
+    await reviewer(folder, '01-say-hello', fake).review();
 
     const output = await run('next');
 
     expect(output).toContain('Nothing starts or merges');
     expect(output).toContain('The Spec is lapsed');
     expect(stateOf(folder).tickets[0]).toMatchObject({ state: 'running', step: 'merge' });
-    // The Implementer and deslop of the first Ticket, and nothing for the second.
-    expect(fake.terminals()).toHaveLength(2);
+    // The Implementer, deslop and Reviewer of the first Ticket, and nothing for the second.
+    expect(fake.terminals()).toHaveLength(3);
 
     write(folder, 'docs/spec.md', spec);
     const after = await run('next');

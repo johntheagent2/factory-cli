@@ -66,6 +66,9 @@ export function applyBlockers({ tickets, blockers }: Pick<State, 'tickets' | 'bl
     const begun = Boolean(ticket.sessions.implementer);
     const was = ticket.state;
     ticket.state = stateAfterSettling(ticket, tickets, open, begun);
+    // A reading that is under way does not count, and what was left to judge is for the next reading.
+    if (ticket.review && ticket.state !== 'running') ticket.review.reading = null;
+    if (ticket.review && ticket.state !== 'paused' && ticket.state !== 'stopped') ticket.review.judge = false;
     if (halted.includes(ticket.state)) ticket.untold = [...new Set([...ticket.untold, ...over.map((blocker) => blocker.number)])];
     if (!begun) continue;
     if (ticket.state === 'paused' || ticket.state === 'stopped') {

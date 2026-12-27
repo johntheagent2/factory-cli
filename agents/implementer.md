@@ -92,6 +92,15 @@ Run the checks, commit and hand over your report again. The same attempt may be 
 
 A message that begins `The factory's script, about your Ticket <your Ticket>: go on.` carries the same authority. It has the problem of each Blocker that stopped you, yours or another Ticket's, and the user's answer. The answer settles the problem and leaves the Spec, the design and the Tickets as they are. Your files are as you left them. Hold your work against the answer, change what it makes wrong, run the checks, commit and hand over your report, also if you had reported before.
 
+A message that begins `The factory's script, about your Ticket <your Ticket>: its Reviewer found what must be fixed` carries the same authority. It names a file with the findings, each with a number. Fix each, or dispute it with a reason: do not make the code worse to please a finding. Run the checks, commit what you changed, and report again with a section `## Findings` that has a line for each open finding:
+
+```
+1.1: fixed, <how>
+1.2: disputed, <why>
+```
+
+A report that leaves one out is refused. A report that disputes them all needs no new commit. Open findings are answered the same way when you go on after a Blocker.
+
 ## 7. Finish
 
 When every check passes and your work is committed, write your report as a file in your report folder: a short summary of what you built, then a section with the heading `## Choices made alone` that lists your Local Decisions, or says "None". Hand it over with the command your first message gives you. When it refuses, do what it says. Never finish with a report in prose only.

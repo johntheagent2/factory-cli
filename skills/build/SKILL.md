@@ -22,7 +22,7 @@ Here only the script starts agents. This holds also when other instructions of t
 
 - Never start an Implementer or a review yourself, neither with the Agent tool nor with Herdr.
 - Never edit code, in a clone or a worktree, and never edit the state file `factory-state.json`.
-- Never merge, and never run `report-done` or `raise-blocker`, which are the Implementer's, or `deslop-done`, which is deslop's. `next` also starts deslop and drops its work when that fails, which needs nothing from you.
+- Never merge, and never run `report-done` or `raise-blocker`, which are the Implementer's, `report-review`, which is the Reviewer's, or `deslop-done`, which is deslop's. `next` also starts deslop and drops its work when that fails, which needs nothing from you.
 - Never settle a Blocker yourself. Only the user decides.
 - Never change the Spec, the design or a Ticket in `docs/` while the Build runs. Draft the change as under 5.
 
@@ -57,6 +57,7 @@ After each run, tell the user in a few lines what waits for them and in which ta
 - **A session finished without a report, failed or ended**: say so and name the tab, where they read what it needs.
 - **A failed check or a conflict** needs nothing from you: `next` sends it to the Implementer, at most three times for a Ticket. Say in a line which Ticket has which fix attempt. After the third, or when a worktree left its branch, the script raises a Blocker.
 - **An open Blocker** is for the user to decide, as under 4.
+- **A review** needs nothing from you: `next` opens the Reviewer's tab, and the findings go to the Implementer without you. When findings are left after two Fix rounds, judge them as under 7.
 - **A failure that is not sent**: `next` says why, such as that Herdr refused, or that the session is at a prompt or has ended. Run `next` again once that is put right. An ended session cannot be opened again yet.
 - **A document that is not approved as it is**: nothing starts or merges. Show what differs, and let the user decide whether to approve it again or put it back.
 
@@ -120,5 +121,18 @@ start-over <ticket>
 ```
 
 Claude Code asks them to confirm it. The earlier work stays on a branch, which the command names. Pass that name on.
+
+## 7. Findings left after two Fix rounds
+
+`next` and `status` then say that the Ticket waits for your judgement, with the open findings, the Implementer's answers and the Reviewer's reasons. Read the findings and the reasons, and the code they are about, in the Ticket's worktree. Then do one of two:
+
+```
+accept-review <ticket> '<reason>'
+escalate-review <ticket>
+```
+
+Accept only with a reason that answers each open finding: why the code is right as it is, or why it is not worth changing. The reason is logged and shown to the user. It is your judgement and not a decision of the user.
+
+When you cannot answer each, or the user has to choose, escalate. The script raises a Blocker with the findings and the reasons, which you bring to the user as under 4.
 
 Done when the script says that every Ticket is merged.

@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { concerns } from './blockers.ts';
 import { plugin, reportsOf, worktreeOf } from './places.ts';
 import type { AgentRole, State, Ticket } from './state.ts';
 import { integrationBranchOf, ticketBranchOf } from './workspace.ts';
@@ -148,7 +149,39 @@ function deslopMessage(_folder: string, state: State, ticket: Ticket): string[] 
   ];
 }
 
-const firstMessages = { implementer: implementerMessage, deslop: deslopMessage };
+/** What the Reviewer reads and how it hands over: pointers only. */
+export function reviewerPointers(folder: string, state: State, ticket: Ticket): string[] {
+  const docs = join(folder, 'docs');
+  const glossary = join(docs, 'GLOSSARY.md');
+  const settled = state.blockers.filter((blocker) => blocker.settled && concerns(blocker, ticket.name));
+  return [
+    `The diff of the Ticket: git diff ${integrationBranchOf(state.feature)}...HEAD`,
+    `Spec: ${join(docs, 'spec.md')}`,
+    `Design: ${join(docs, 'design.md')}`,
+    `Ticket: ${join(docs, 'issues', `${ticket.name}.md`)}`,
+    ...(existsSync(glossary) ? [`Glossary: ${glossary}`] : []),
+    ...elsewhere(folder, state, ticket),
+    `The Implementer's report: ${ticket.report!.path}`,
+    ...(settled.length > 0
+      ? [
+          `Settled Blockers that concern the Ticket, each shown by: ${script} blocker <number>`,
+          `  ${settled.map((blocker) => blocker.number).join(', ')}`,
+        ]
+      : []),
+    ...commandLines(state, ticket),
+    `Report folder: ${reportsOf(folder, ticket.name)}`,
+    `When you have read it, write your review as a file in that folder and run, in the worktree: ${script} report-review "<the file>"`,
+  ];
+}
+
+function reviewerMessage(folder: string, state: State, ticket: Ticket): string[] {
+  return [
+    `You are the Reviewer of the Ticket ${ticket.name}. Review its work, in this worktree, on its branch ${ticketBranchOf(state.feature, ticket.name)}.`,
+    ...reviewerPointers(folder, state, ticket),
+  ];
+}
+
+const firstMessages = { implementer: implementerMessage, deslop: deslopMessage, reviewer: reviewerMessage };
 
 /** The name of the tab, and of the session, of a role for a Ticket. */
 export const tabName = (ticket: string, role: AgentRole) => (role === 'implementer' ? ticket : `${ticket} ${role}`);

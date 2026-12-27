@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { affectedTickets, applyBlockers, concerns, isAffected, nameKey, unsettled } from './blockers.ts';
 import { endCommands } from './checks.ts';
-import { blockerNumbered, unstarted } from './commands.ts';
+import { blockerNumbered, renew, unstarted } from './commands.ts';
 import * as herdr from './herdr.ts';
 import { approvedFiles, documentKinds, documents, filesOf, fingerprintOf, isText, settle, type File } from './lifecycle.ts';
 import { haltStopped, listed } from './next.ts';
@@ -348,9 +348,7 @@ export async function approveAmendment([number, given, text, ...rest]: string[])
 
     blocker.settled = { how: 'amendment', answer, at: new Date().toISOString(), changed };
     blocker.draft = null;
-    if (blocker.renewsAttempts) {
-      Object.assign(state.tickets.find((each) => each.name === blocker.ticket)!, { attempts: 0, sentBack: null });
-    }
+    renew(state, blocker);
     readAgain(state, tickets);
     applyBlockers(state);
     settle(state.tickets);
@@ -448,6 +446,8 @@ export async function startOver([name, ...rest]: string[]): Promise<number> {
       job: null,
       // It is deslopped again after its next report.
       deslop: null,
+      // It has no review, and gets a new Reviewer.
+      review: null,
       report: null,
       failure: null,
       checked: null,

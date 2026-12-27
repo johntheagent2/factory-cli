@@ -141,8 +141,8 @@ export function standingOf(folder: string, approvals: Approvals, kind: DocumentK
   return reasons.length === 0 ? { status: 'approved' } : { status: 'lapsed', why: reasons.join('; ') };
 }
 
-/** The Steps of a Ticket in order. Review is not built yet. */
-const steps: Step[] = ['build', 'deslop', 'checks', 'merge'];
+/** The Steps of a Ticket in order. */
+const steps: Step[] = ['build', 'deslop', 'checks', 'review', 'merge'];
 
 /** The Step a Ticket goes back to when the integration branch moved since its checks. */
 export const stepWhenMoved: Step = 'checks';
@@ -175,6 +175,24 @@ export const stepAfter = (step: Step): Step | null => steps[steps.indexOf(step) 
 export function stepAfterReport(ticket: Ticket): Step {
   if (ticket.deslop?.again) ticket.deslop = null;
   return ticket.deslop ? stepAfter('deslop')! : stepAfter('build')!;
+}
+
+/**
+ * The Step that follows checks that pass. The Reviewer reads the work, unless nothing changed it since it last did, as
+ * when the script only merged the integration branch again.
+ */
+export const stepAfterChecks = ({ review }: Ticket): Step => (review && !review.due ? stepAfter('review')! : stepAfter('checks')!);
+
+/** How many times findings go to the Implementer before the Orchestrator judges what is left. */
+export const fixRounds = 2;
+
+export const openFindings = ({ review }: Ticket) => review?.findings.filter((finding) => finding.open) ?? [];
+
+/** Records that the findings reached the Implementer, which takes one of the Fix rounds. The only place that counts. */
+export function takeRound({ review }: Ticket): void {
+  if (!review?.send) return;
+  review.rounds += 1;
+  review.send = null;
 }
 
 /** How long a deslop may take, from the start of its session. */
@@ -270,11 +288,16 @@ export function due(tickets: Ticket[], frozen: boolean, skipped: Set<string>, is
     else if (ticket.failure) {
       if (toSend(ticket)) found.push({ kind: 'send', ticket });
     }
+    else if (ticket.review?.send) found.push({ kind: 'send', ticket });
     else if (ticket.step === 'deslop') {
       const kind = dueInDeslop(ticket, skipped);
       if (kind) found.push({ kind, ticket });
     }
     else if (ticket.step === 'checks') found.push({ kind: 'checks', ticket });
+    // Nobody is asked to read documents that are not approved as they are.
+    else if (ticket.step === 'review' && !frozen && !ticket.review?.reading && !ticket.review?.judge) {
+      found.push({ kind: ticket.sessions.reviewer?.terminal ? 'review' : 'open', ticket });
+    }
     else if (ticket.step === 'merge' && !frozen && !merging.has(ticket.repo)) {
       merging.add(ticket.repo);
       found.push({ kind: 'merge', ticket });
