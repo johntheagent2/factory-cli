@@ -238,6 +238,30 @@ describe('findings that are left after two Fix rounds', () => {
   });
 });
 
+describe('an escalated review that an Amendment settles', () => {
+  it('gets two new Fix rounds, and the Reviewer is told what changed', async () => {
+    const { folder, fake, run, implementer } = await left();
+    await run('escalate-review', name);
+    await run('draft-amendment', '1');
+    const draft = join(folder, 'drafts/blocker-1/docs/spec.md');
+    writeFileSync(draft, `${readFileSync(draft, 'utf8')}\nThe greeting is in the header.\n`);
+    const fingerprint = /Fingerprint: (\w+)/.exec(await run('propose-amendment', '1'))![1]!;
+
+    await run('approve', 'amendment', '1', fingerprint, 'Say where it is');
+
+    expect(ticketOf(folder).review.rounds).toBe(0);
+    await run('next');
+    implementer.commit('greeting.txt', 'hello\n');
+    await implementer.report(answers('1.1: fixed, added'));
+    await deslopped(folder, fake, name);
+    await run('next');
+    const asked = sent(fake, 't103').at(-1)!;
+    expect(asked).toContain("The user's answer: Say where it is");
+    expect(asked).toContain(join(folder, 'docs/spec.md'));
+    expect(asked).toContain('The documents were changed');
+  });
+});
+
 describe('a review that cannot be taken', () => {
   it('is refused when the worktree has changes, when it moved, when the file says too little and when none is expected', async () => {
     const { folder, review, implementer } = await atReview();
@@ -323,6 +347,28 @@ describe('a document that is not approved as it is', () => {
 });
 
 describe('a Blocker while a Ticket is at review', () => {
+  it('may lead to starting the Ticket over, which has no review then and gets a new Reviewer', async () => {
+    const { folder, fake, run, review } = await atReview();
+    write(review.reports, 'blocker.md', blockerFile());
+    await factoryWith(fake.env, review.worktree, 'raise-blocker', join(review.reports, 'blocker.md'));
+
+    await run('start-over', name);
+
+    expect(ticketOf(folder)).toMatchObject({ state: 'paused', step: 'build', review: null });
+    expect(ticketOf(folder).sessions.reviewer).toBeUndefined();
+    expect(fake.terminals()[2]!.state).toBe('finished');
+    await run('answer', '1', 'Keep it');
+    await run('next');
+    const implementer = builder(folder, name, fake);
+    implementer.commit('hello.txt', 'hello\n');
+    await implementer.report();
+    await deslopped(folder, fake, name);
+    await run('next');
+    const reviewers = fake.terminals().filter((each) => each.labels['factory.role'] === 'reviewer');
+    expect(reviewers).toHaveLength(2);
+    expect(reviewers[1]!.argv.at(-1)).toContain(`You are the Reviewer of the Ticket ${name}`);
+  });
+
   it('may be raised by the Reviewer, and after the answer the Ticket goes on at build and is read again', async () => {
     const { folder, fake, run, implementer, review } = await atReview();
     write(review.reports, 'blocker.md', blockerFile({ problem: 'The greeting breaks callers.' }));

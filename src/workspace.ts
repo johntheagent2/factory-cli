@@ -190,6 +190,46 @@ export function commitOnly(
 
 export const ticketBranchOf = (feature: string, ticket: string) => `factory/${feature}/${ticket}`;
 
+/** How the file under `workTree` differs from the commit of the folder's repo, without the line endings git changes. */
+export const changesIn = (folder: string, workTree: string, commit: string, path: string) =>
+  literal(folder, `--work-tree=${workTree}`, 'diff', '--no-color', '--no-ext-diff', '--ignore-cr-at-eol', commit, '--', path);
+
+/**
+ * Commits all that the worktree and the branch hold, uncommitted and untracked files included, to the first free branch
+ * `<branch>-earlier-<n>`, and returns its name, or null when there is neither. The branch and the worktree's files are
+ * left as they are.
+ */
+export function keepEarlier(clonePath: string, worktree: string, branch: string): string | null {
+  let number = 1;
+  while (hasBranch(clonePath, `${branch}-earlier-${number}`)) number++;
+  const earlier = `${branch}-earlier-${number}`;
+  const tip = hasBranch(clonePath, branch) ? commitOf(clonePath, `refs/heads/${branch}`) : null;
+  if (!existsSync(resolve(worktree, '.git'))) {
+    if (!tip) return null;
+    git(clonePath, 'branch', '--no-track', earlier, tip);
+    return earlier;
+  }
+  // Also files in conflict, with their markers.
+  git(worktree, 'add', '--all');
+  const tree = git(worktree, 'write-tree');
+  const head = headCommit(worktree);
+  const parents = [head];
+  if (tip && tip !== head && !isAncestor(clonePath, tip, head)) parents.push(tip);
+  if (merging(worktree)) parents.push(commitOf(worktree, 'MERGE_HEAD'));
+  const message = `Work of ${branch} before it was started over`;
+  const kept = git(worktree, 'commit-tree', tree, ...parents.flatMap((parent) => ['-p', parent]), '-m', message);
+  git(clonePath, 'branch', '--no-track', earlier, kept);
+  return earlier;
+}
+
+/** Removes the worktree with all that is in it, and its branch. */
+export function dropWorktree(clonePath: string, worktree: string, branch: string): void {
+  // A session that was just closed can hold the folder a moment longer.
+  rmSync(worktree, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+  git(clonePath, 'worktree', 'prune');
+  if (hasBranch(clonePath, branch)) git(clonePath, 'branch', '-D', branch);
+}
+
 /** A worktree of the clone on a new branch from `from`, or the one that is there already. */
 export function addWorktree(clonePath: string, folder: string, branch: string, from: string): void {
   if (existsSync(resolve(folder, '.git'))) return;

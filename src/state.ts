@@ -137,8 +137,8 @@ export interface Running {
 
 /** A command of the script doing something for a Ticket that another must not do at the same time. */
 export interface Job {
-  /** "resume" sends an Implementer the answers to the Blockers that stopped it. */
-  kind: 'open' | 'watch' | 'putback' | 'checks' | 'review' | 'send' | 'resume' | 'merge' | 'close';
+  /** "resume" sends an Implementer the answers to the Blockers that stopped it, and "restart" starts a Ticket over. */
+  kind: 'open' | 'watch' | 'putback' | 'checks' | 'review' | 'send' | 'resume' | 'merge' | 'close' | 'restart';
   pid: number;
   /** While the checks run: the command of the repo that runs now. It outlives the script when that is ended. */
   command?: Running;
@@ -188,10 +188,13 @@ export interface Ticket {
   interrupt: { pid: number | null } | null;
 }
 
-/** A Ticket that a Blocker affects, and whether it declares a name in question or depends on a Ticket that does. */
+/**
+ * A Ticket that a Blocker affects: it declares a name in question or one the drafted Amendment changes, its own file is
+ * changed by that draft, or it depends on such a Ticket.
+ */
 export interface AffectedTicket {
   ticket: string;
-  why: 'declared' | 'dependent';
+  why: 'declared' | 'amended' | 'dependent';
 }
 
 /** A problem that an agent may not settle alone. Its number is its place in the list, from 1. */
@@ -213,8 +216,21 @@ export interface Blocker {
   /** Who raised it, when that was not the Ticket's Implementer or the script. */
   from?: 'reviewer' | 'orchestrator';
   raisedAt: string;
-  /** How it was settled, which leaves it open while null. An Amendment will be a second way. */
-  settled: { how: 'answer'; answer: string; at: string } | null;
+  /** How it was settled, which leaves it open while null. An Amendment names the documents it changed. */
+  settled: { how: 'answer' | 'amendment'; answer: string; at: string; changed?: string[] } | null;
+  /** The Amendment that is being drafted to settle it, in "drafts/blocker-<number>/". */
+  draft?: Draft | null;
+}
+
+export interface Draft {
+  /** The approvals of the documents that were copied. */
+  base: Record<DocumentKind, { commit: string; fingerprint: string }>;
+  /** The Baseline whose difference from the copied one the Orchestrator has been told, as its fingerprints. */
+  seen: string;
+  /** What "propose-amendment" last showed, and the Baseline it was compared with. */
+  proposed: { fingerprint: string; baseline: string } | null;
+  /** The Tickets that the proposal added to the affected ones, which are freed when it no longer touches them. */
+  added: string[];
 }
 
 export interface State {

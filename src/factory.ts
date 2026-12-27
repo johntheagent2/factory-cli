@@ -2,6 +2,7 @@ import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 
 // Each module is loaded only by the command that needs it: the guard runs on every tool call of an agent.
 const script = () => import('./commands.ts');
+const amendments = () => import('./amendments.ts');
 import { Refusal } from './refusal.ts';
 
 interface Command {
@@ -49,7 +50,16 @@ const commands: Record<string, Command> = {
   'accept-review': { usage: 'accept-review <ticket> "<reason>"', options: {}, run: async (args) => (await script()).acceptReview(args) },
   'escalate-review': { usage: 'escalate-review <ticket>', options: {}, run: async (args) => (await script()).escalateReview(args) },
   show: { usage: 'show <spec|design|breakdown>', options: {}, run: async (args) => (await script()).show(args) },
-  approve: { usage: 'approve <spec|design|breakdown> <fingerprint>', options: {}, decision: true, run: async (args) => (await script()).approve(args) },
+  approve: {
+    usage: 'approve <spec|design|breakdown> <fingerprint> | approve amendment <blocker> <fingerprint> "<answer>"',
+    options: {},
+    decision: true,
+    run: async (args) => (args[0] === 'amendment' ? (await amendments()).approveAmendment(args.slice(1)) : (await script()).approve(args)),
+  },
+  'draft-amendment': { usage: 'draft-amendment <blocker>', options: {}, run: async (args) => (await amendments()).draftAmendment(args) },
+  'propose-amendment': { usage: 'propose-amendment <blocker>', options: {}, run: async (args) => (await amendments()).proposeAmendment(args) },
+  'reject-amendment': { usage: 'reject-amendment <blocker>', options: {}, run: async (args) => (await amendments()).rejectAmendment(args) },
+  'start-over': { usage: 'start-over <ticket>', options: {}, decision: true, run: async (args) => (await amendments()).startOver(args) },
   'turn-ended': {
     usage: 'turn-ended <implementer|deslop|reviewer> <ticket> --in <folder>',
     options: { in: { type: 'string' } },

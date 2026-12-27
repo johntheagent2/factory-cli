@@ -31,9 +31,11 @@ describe('init', () => {
         'Bash(*factory.ts*answer*)',
         'Bash(*factory.ts*approve*)',
         'Bash(*factory.ts*confirm-repo*)',
+        'Bash(*factory.ts*start-over*)',
         'PowerShell(*factory.ts*answer*)',
         'PowerShell(*factory.ts*approve*)',
         'PowerShell(*factory.ts*confirm-repo*)',
+        'PowerShell(*factory.ts*start-over*)',
       ].sort(),
     );
     expect(git(folder, 'ls-files', '.claude')).toBe('.claude/settings.json');

@@ -107,6 +107,11 @@ It does nothing while `skills/` or `upstream/` have uncommitted changes, when an
 | `escalate-review <ticket>` | The Orchestrator's: raises a Blocker over those findings |
 | `blocker <number>` | Prints one Blocker in full |
 | `answer <number> "<the answer>"` | Your answer to a Blocker |
+| `draft-amendment <number>` | Copies the approved documents to `drafts/blocker-<number>/docs/`, to be changed there |
+| `propose-amendment <number>` | Checks the draft, stops the Tickets it touches, and prints the difference and a fingerprint |
+| `approve amendment <number> <fingerprint> "<the answer>"` | Your approval of what was proposed. It commits the changed documents and settles the Blocker |
+| `reject-amendment <number>` | Drops the draft and leaves the Blocker open |
+| `start-over <ticket>` | Your decision to give up a Ticket's session and worktree and build it anew. Its work stays on a branch |
 | `guard <role> [<ticket>] --in <folder>` | The hook's: reads a tool call on its input and refuses what the role must not do |
 
 `confirm-repo` and `prove` can be run again at any time before the Build. Once it has started they are refused.
@@ -172,7 +177,7 @@ A Ticket is `waiting` for its dependencies, `ready`, `running`, `paused`, `stopp
 - **The next report answers each** in `## Findings`: `1.1: fixed, <how>` or `1.1: disputed, <why>`. `report-done` refuses a report that leaves one out, and one that says "fixed" without a commit since the reading. When all are disputed, no commit is needed.
 - **Notes only, or nothing,** and the Ticket goes on to merge. Notes are not sent; `status` shows them.
 - **The same Reviewer reads again** whenever a report came after its review began, whatever it was for, and when deslop's commits were dropped. The checks run first. It does not when the script only merged the integration branch again and the checks passed. A worktree that is not as it was checked goes back to the checks before the Reviewer is asked.
-- **Two Fix rounds.** A round is one sending of findings with the reading that follows. When findings are left after the second, nothing is sent, the Ticket keeps its place, and `next` and `status` show them with the Implementer's answers and the Reviewer's reasons. The Orchestrator then runs `accept-review <ticket> "<reason>"`, which is logged and shown and lets the Ticket merge, or `escalate-review <ticket>`, which raises a Blocker in the Ticket's name with the options "Fix as you say" and "Accept as it is". Its answer gives two new Fix rounds, goes to the Implementer, and the Reviewer is told it.
+- **Two Fix rounds.** A round is one sending of findings with the reading that follows. When findings are left after the second, nothing is sent, the Ticket keeps its place, and `next` and `status` show them with the Implementer's answers and the Reviewer's reasons. The Orchestrator then runs `accept-review <ticket> "<reason>"`, which is logged and shown and lets the Ticket merge, or `escalate-review <ticket>`, which raises a Blocker in the Ticket's name with the options "Fix as you say" and "Accept as it is". Its answer, or an Amendment that settles it, gives two new Fix rounds, goes to the Implementer, and the Reviewer is told it.
 - **A Blocker** that pauses or stops a Ticket at review ends the reading, which does not count, and interrupts the Reviewer's tab of a stopped one. After the answer the Ticket goes on at build.
 - **While a document is not approved as it is,** no Reviewer is asked.
 
@@ -194,6 +199,17 @@ An Implementer that finds a problem it may not settle writes a file with the sec
 - **The guard** refuses every tool of a paused or stopped Ticket's session but `Read`, `Glob` and `Grep`, saying which Blocker it waits for. It reads the state file for that, tries again for two seconds if it cannot, and then refuses the call.
 - **`status`** lists the open Blockers with their Ticket and who waits for them.
 - **`answer`** settles a Blocker and leaves the Spec, design and Tickets as they are. A Ticket under several Blockers waits for all of them. One that had begun waits for a free place, and `next` then tells its Implementer, in the session it has, each problem and answer. It goes on at build, also if it had reported, and its earlier report and checks no longer count. A Ticket that was held, or stopped before it had a session, finds the problems and answers in its first message ("Before you started, this was settled: ..."). `report-done` is refused until the answers are sent. A session that has ended is not opened again yet, and keeps the answer unsent.
+
+## Amendments
+
+A Blocker that a plain answer cannot settle changes the Baseline. `answer` is refused while a draft exists.
+
+- **The draft** is a copy of the documents as approved, in `drafts/blocker-<number>/docs/`, which git ignores. Only the files under `docs/` that belong to the Spec, design or breakdown count. There is one for each open Blocker; `draft-amendment` again says where it is.
+- **`propose-amendment` refuses**, naming everything at once: what `approve` and `build` refuse; a removed or renamed Ticket; a Ticket for a repo that is missing or read-only; a Ticket that has begun moved to another repo; a change to the file of a Ticket that is merged or being merged; no change at all. A Baseline amended or approved again since the draft was made is refused too, naming what differs, until that is in the draft.
+- **Whom it stops:** besides those the Blocker affects, every Ticket that declares a Contract or story whose text changes, every Ticket whose own file changes, and all that depend on those. They wait for this Blocker. A new proposal or `reject-amendment` frees those it no longer touches, and `next` tells the ones that had begun to go on. Merged Tickets that declare something changed are named: whether a new Ticket has to repair them is for you to judge.
+- **`approve amendment`** refuses a draft that is not what was proposed under that fingerprint, and a document in `docs/` that was changed otherwise. It commits the changed documents only, approves Spec, design and breakdown as of that commit, reads the Tickets again and settles the Blocker. If it was ended between the commit and the state, run it again: it makes no second commit.
+- **Tickets keep** their state, session, attempts and work, and get the new dependencies, Contracts and criteria. New Tickets are added, held if another open Blocker affects them. Each that waited goes on at build, told the answer and which documents changed.
+- **`start-over`** takes a paused or stopped Ticket, or one that had begun and waits to go on. All its work, uncommitted and untracked files included, is committed to `factory/<feature>/<ticket>-earlier-<n>`. Ignored files are not kept. The tabs of its Implementer, deslop and Reviewer are closed, what deslop did is forgotten, so that it is deslopped again after its next report, its review is forgotten, so that it gets a new Reviewer, and its worktree and branch removed, and are made anew from the integration branch when it goes on, with no attempts used. It keeps its state under open Blockers, and its first message holds their answers. It is refused, with nothing changed, when a tab cannot be closed.
 
 ## A check that is ended
 
@@ -219,7 +235,7 @@ What the command line and the settings cannot do, unlike the factory: the sessio
 | Role | Refused |
 |---|---|
 | Every role | `turn-ended`, a push in any form (`git push`, `send-pack`, `subtree push`, an alias for it), any `gh`, naming `GIT_ALLOW_PROTOCOL` in a command, and changing the state file or its lock, by an edit or a shell command. Reading it is fine |
-| Every role but the Orchestrator | The decisions (`approve`, `confirm-repo`, `answer`), `init`, `open`, `build` and `next`, worktree tools and `RemoteTrigger`. While the Ticket is paused or stopped: every tool but `Read`, `Glob` and `Grep` |
+| Every role but the Orchestrator | The decisions (`approve`, `confirm-repo`, `answer`, `start-over`), `init`, `open`, `build`, `next`, `draft-amendment`, `propose-amendment`, `reject-amendment`, worktree tools and `RemoteTrigger`. While the Ticket is paused or stopped: every tool but `Read`, `Glob` and `Grep` |
 | Every role but `deslop` | `deslop-done` |
 | Every role but `reviewer` | `report-review` |
 | Every role but `orchestrator` | `accept-review`, `escalate-review` |
@@ -237,7 +253,7 @@ The Orchestrator's decisions stay under the "ask" rule: the guard says nothing a
 
 ## Your decisions
 
-`approve`, `confirm-repo` and `answer` are your decisions. `init` writes "ask" rules for them into `.claude/settings.json` of the Feature folder, for Bash and PowerShell, so that Claude Code asks you in every permission mode, also when the command is part of a longer line or its name is quoted. The rules hold in sessions started in the Feature folder, such as the tab `open` makes, and in no other.
+`approve`, `confirm-repo`, `answer` and `start-over` are your decisions. `init` writes "ask" rules for them into `.claude/settings.json` of the Feature folder, for Bash and PowerShell, so that Claude Code asks you in every permission mode, also when the command is part of a longer line or its name is quoted. The rules hold in sessions started in the Feature folder, such as the tab `open` makes, and in no other.
 
 ## Approvals
 
@@ -282,12 +298,13 @@ The breakdown is refused for a line that cannot be read, a cycle, a name that is
 ├── .claude/             the settings, with the "ask" rules
 ├── docs/                the documents
 ├── <repo>/              a clone, on its main branch
+├── drafts/              the Amendments that are being drafted
 ├── worktrees/           the worktrees of the Tickets
 ├── reports/             the report folder of each Ticket
 └── sessions/            the settings and instructions of each agent's session
 ```
 
-The folder is a git repo of its own that ignores the clones, the worktrees, the reports, the sessions, what `archify` works in (`.archify/`) and the state file. The code repos get no files of the workflow. Deleting the folder removes all of a Feature.
+The folder is a git repo of its own that ignores the clones, the worktrees, the reports, the sessions, the drafts, what `archify` works in (`.archify/`) and the state file. The code repos get no files of the workflow. Deleting the folder removes all of a Feature.
 
 Only one command at a time reads and writes the state. It holds `factory-state.json.lock` for that moment only, never while a clone or a check runs, and a lock whose process is gone is taken over. A lock of the same kind, `factory-state.json.<repo>.worktrees.lock`, is held while a worktree is added to a clone.
 

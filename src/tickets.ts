@@ -183,6 +183,25 @@ function storiesOf(spec: string): Set<number> {
   return new Set(lines.flatMap((line) => /^(\d+)[.)]\s/.exec(line)?.slice(1).map(Number) ?? []));
 }
 
+/** The text of each Contract of the design and each story of the Spec, by its name's key, to see which of them changed. */
+export function namedTexts(spec: string, design: string): Map<string, string> {
+  const texts = new Map<string, string>();
+  const trimmed = (lines: string[]) => lines.map((line) => line.trimEnd()).join('\n').trim();
+  for (const { heading, lines } of sections(sectionOf(design, 'Contracts') ?? [], 3)) {
+    texts.set(nameKey(heading.replaceAll('`', '')), trimmed(lines));
+  }
+  let story: string[] | null = null;
+  const stories = new Map<string, string[]>();
+  for (const line of sectionOf(spec, 'User Stories') ?? []) {
+    const number = /^(\d+)[.)]\s+(.*)$/.exec(line);
+    if (number) stories.set(`story ${Number(number[1])}`, (story = [number[2]!]));
+    else if (/^#/.test(line)) story = null;
+    else story?.push(line);
+  }
+  for (const [name, lines] of stories) texts.set(name, trimmed(lines));
+  return texts;
+}
+
 /** The names that a Blocker may put in question: the design's Contracts and the Spec's stories. */
 export const knownNames = (spec: string, design: string) => ({
   contracts: contractsOf(design).map((contract) => contract.name),
