@@ -5,9 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { builder, built, checksOf } from './builds.ts';
 import { commit, factoryWith, git, ok, startFactory, stateOf, write } from './support.ts';
 
-/** A Build whose only Ticket has reported a commit, so that its checks are due. */
-async function reported(path = 'hello.txt', content = 'hello\n') {
-  const setup = await built({ '01-say-hello': {}, '02-wave': {} });
+/** A Build whose first Ticket has reported a commit, so that its checks are due. No other has. */
+async function reported(path = 'hello.txt', content = 'hello\n', tickets: Parameters<typeof built>[0] = { '01-say-hello': {} }) {
+  const setup = await built(tickets);
   await setup.run('next');
   const implementer = builder(setup.folder, '01-say-hello', setup.fake);
   implementer.commit(path, content);
@@ -33,7 +33,8 @@ const until = async (holds: () => boolean) => {
 
 describe('a Ticket whose checks fail', () => {
   it('stays at its Step with the output, is left alone and keeps its place', async () => {
-    const { folder, clone, run, fake } = await reported('broken', '');
+    const four = { '01-say-hello': {}, '02-wave': {}, '03-nod': {}, '04-bow': {} };
+    const { folder, clone, run, fake } = await reported('broken', '', four);
     const before = git(clone, 'rev-parse', integration);
 
     const output = await run('next');
@@ -41,11 +42,12 @@ describe('a Ticket whose checks fail', () => {
     expect(output).toContain('01-say-hello: running, step checks');
     expect(output).toContain('"node check.js" exited 1');
     expect(output).toContain('the check says no');
-    expect(output).toContain('02-wave: ready');
+    expect(output).toContain('04-bow: ready');
+    expect(output).toContain('Places taken: 3 of 3');
     expect(git(clone, 'rev-parse', integration)).toBe(before);
     await run('next');
     expect(checksOf(folder)).toEqual(['01-say-hello']);
-    expect(fake.terminals()).toHaveLength(1);
+    expect(fake.terminals()).toHaveLength(3);
     expect(await run('status')).toContain('the check says no');
   });
 });
@@ -127,7 +129,8 @@ describe('next beside another command', () => {
 
 describe('a Baseline that is not approved as it is', () => {
   it('lets nothing merge or start, and says why, until it is put back', async () => {
-    const { folder, run, fake } = await reported();
+    const waiting = { '01-say-hello': {}, '02-wave': { 'Blocked by': '01' } };
+    const { folder, run, fake } = await reported('hello.txt', 'hello\n', waiting);
     const spec = readFileSync(join(folder, 'docs/spec.md'), 'utf8');
     write(folder, 'docs/spec.md', `${spec}\nMore.\n`);
 
@@ -147,7 +150,7 @@ describe('a Baseline that is not approved as it is', () => {
 });
 
 describe('Tickets that depend on each other', () => {
-  it('are built in that order, one at a time, each on what was merged before', async () => {
+  it('are built in that order, each on what was merged before', async () => {
     const { folder, fake, run } = await built({ '01-wave': { 'Blocked by': '02' }, '02-say-hello': {} });
 
     const first = await run('next');

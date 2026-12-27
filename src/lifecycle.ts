@@ -150,8 +150,10 @@ export const stepWhenMoved: Step = 'checks';
 /** The Step that follows, or null when the Ticket is merged. */
 export const stepAfter = (step: Step): Step | null => steps[steps.indexOf(step) + 1] ?? null;
 
-/** How many Tickets are under way at once. A Ticket takes a place from build to merge. */
-const atOnce = 1;
+/** How many Tickets are under way at once. A Ticket takes a place from build to merge, also while it has a failure. */
+export const atOnce = 3;
+
+export const placesTaken = (tickets: Ticket[]) => tickets.filter((ticket) => ticket.state === 'running').length;
 
 /** Makes ready every waiting Ticket whose dependencies are all merged. */
 export function settle(tickets: Ticket[]): void {
@@ -166,28 +168,38 @@ export interface Due {
   ticket: Ticket;
 }
 
+/** The Ticket whose merge a command has in hand in this repo, if any. A repo takes one merge at a time. */
+export const mergingIn = (tickets: Ticket[], repo: string, isAlive: (pid: number) => boolean) =>
+  tickets.find((ticket) => ticket.repo === repo && ticket.job?.kind === 'merge' && isAlive(ticket.job.pid));
+
 /**
- * The first thing that is due, or undefined. A Ticket that another command is working on, one that failed and one in
+ * All that is due and can be done at the same time. A Ticket that a command is working on, one that failed and one in
  * `skipped` are left alone. While `frozen`, as the Baseline is not approved as it is, nothing starts or merges.
  */
-export function due(tickets: Ticket[], frozen: boolean, skipped: Set<string>, isAlive: (pid: number) => boolean): Due | undefined {
+export function due(tickets: Ticket[], frozen: boolean, skipped: Set<string>, isAlive: (pid: number) => boolean): Due[] {
   const free = (ticket: Ticket) => !skipped.has(ticket.name) && !(ticket.job && isAlive(ticket.job.pid));
+  const merging = new Set(tickets.filter((ticket) => mergingIn(tickets, ticket.repo, isAlive)).map((ticket) => ticket.repo));
+  const found: Due[] = [];
   for (const ticket of tickets.filter(free)) {
     const session = ticket.sessions.implementer;
     if (ticket.state === 'merged') {
-      if (session?.terminal && !session.closed) return { kind: 'close', ticket };
-      continue;
-    }
-    if (ticket.state !== 'running') continue;
+      if (session?.terminal && !session.closed) found.push({ kind: 'close', ticket });
+    } else if (ticket.state !== 'running') continue;
     // A command that ended while it opened the tab left its mark.
-    if (ticket.job?.kind === 'open') return { kind: 'open', ticket };
-    if (ticket.failure) continue;
-    if (ticket.step === 'checks') return { kind: 'checks', ticket };
-    if (ticket.step === 'merge' && !frozen) return { kind: 'merge', ticket };
+    else if (ticket.job?.kind === 'open') found.push({ kind: 'open', ticket });
+    else if (ticket.failure) continue;
+    else if (ticket.step === 'checks') found.push({ kind: 'checks', ticket });
+    else if (ticket.step === 'merge' && !frozen && !merging.has(ticket.repo)) {
+      merging.add(ticket.repo);
+      found.push({ kind: 'merge', ticket });
+    }
   }
-  if (frozen || tickets.filter((ticket) => ticket.state === 'running').length >= atOnce) return;
-  const next = inOrder(tickets).find((ticket) => ticket.state === 'ready' && free(ticket));
-  if (next) return { kind: 'open', ticket: next };
+  if (!frozen) {
+    const ready = inOrder(tickets).filter((ticket) => ticket.state === 'ready' && free(ticket));
+    const places = Math.max(0, atOnce - placesTaken(tickets));
+    found.push(...ready.slice(0, places).map((ticket): Due => ({ kind: 'open', ticket })));
+  }
+  return found;
 }
 
 /** The Tickets with each after those it depends on, and otherwise as they are. */

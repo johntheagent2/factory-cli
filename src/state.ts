@@ -189,15 +189,15 @@ function breakStale(lock: string): void {
   }
 }
 
-async function locked<T>(folder: string, run: () => Promise<T>): Promise<T> {
-  const lock = join(folder, `${stateName}.lock`);
-  const until = Date.now() + patienceMs;
+/** Runs with the lock file held, which no two processes hold at once, waiting for it as long as `waitMs`. */
+async function locked<T>(lock: string, waitMs: number, held: string, run: () => T | Promise<T>): Promise<T> {
+  const until = Date.now() + waitMs;
   while (!claim(lock)) {
     const holder = holderOf(lock);
     if (holder !== null && !isAlive(holder)) breakStale(lock);
     else if (Date.now() > until) {
       throw new Refusal(
-        `The state is locked by process ${holder}. Run the command again once it ends, or delete ${lock} if it is no command of this script.`,
+        `${held} is locked by process ${holder}. Run the command again once it ends, or delete ${lock} if it is no command of this script.`,
       );
     }
     await delay(5 + Math.random() * 20);
@@ -229,10 +229,20 @@ export async function readState(folder: string): Promise<State> {
  * `change` throws. It is to be short: a check or a clone never runs in it.
  */
 export function updateState<T>(folder: string, change: (state: State) => T): Promise<T> {
-  return locked(folder, async () => {
+  return locked(join(folder, `${stateName}.lock`), patienceMs, 'The state', async () => {
     const state = await readState(folder);
     const result = change(state);
     await writeState(folder, state);
     return result;
   });
 }
+
+/** How long one git may wait for another to add its worktree, which checks out a whole repo. */
+const worktreePatienceMs = 600_000;
+
+/**
+ * Runs `add` while no other command adds a worktree to the clone, as git trips over the half-written entry of another,
+ * and "worktree prune" can take it away.
+ */
+export const oneWorktreeAtATime = (folder: string, repo: string, add: () => void) =>
+  locked(join(folder, `${stateName}.${repo}.worktrees.lock`), worktreePatienceMs, `Adding worktrees of ${repo}`, add);
