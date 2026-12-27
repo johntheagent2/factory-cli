@@ -6,19 +6,22 @@ import { Refusal } from './refusal.ts';
 /** Git is never to stop and ask, as nobody would see the question. */
 const env = { ...process.env, LANGUAGE: 'en', GIT_TERMINAL_PROMPT: '0' };
 
-export function git(cwd: string, ...args: string[]): string {
+function output(cwd: string, args: string[]): Buffer {
   try {
     return execFileSync('git', ['-C', cwd, ...args], {
       env,
-      encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
-    }).trim();
+      maxBuffer: 100 * 1024 * 1024,
+    });
   } catch (error) {
-    const { stderr, message } = error as Error & { stderr?: string };
-    throw new Error(`git ${args[0]} failed: ${(stderr || message).trim()}`);
+    const { stderr, message } = error as Error & { stderr?: Buffer };
+    const command = args.find((arg) => !arg.startsWith('-'));
+    throw new Error(`git ${command} failed: ${(stderr?.toString() || message).trim()}`);
   }
 }
+
+export const git = (cwd: string, ...args: string[]): string => output(cwd, args).toString('utf8').trim();
 
 const lineOrNull = (cwd: string, ...args: string[]): string | null => {
   try {
@@ -147,4 +150,40 @@ export function fastForward(clonePath: string, main: string, branch: string): vo
     );
   }
   if (moving) git(clonePath, 'branch', '-f', branch, target);
+}
+
+/** Git reading paths as they are written, with no patterns. */
+const literal = (folder: string, ...args: string[]) => git(folder, '--literal-pathspecs', ...args);
+
+const paths = (folder: string, ...args: string[]) => literal(folder, ...args).split('\0').filter(Boolean);
+
+export const filesAt = (folder: string, commit: string, roots: string[]) =>
+  paths(folder, 'ls-tree', '-r', '-z', '--name-only', commit, '--', ...roots);
+
+export const fileAt = (folder: string, commit: string, path: string): Buffer =>
+  output(folder, ['cat-file', 'blob', `${commit}:${path}`]);
+
+/** How the file differs from the commit, without the line endings that git changes. */
+export const changesFrom = (folder: string, commit: string, path: string) =>
+  literal(folder, 'diff', '--no-color', '--no-ext-diff', '--ignore-cr-at-eol', commit, '--', path);
+
+/**
+ * Commits the files under the roots that `belongs` takes, as they are on disk, those that are gone included, and nothing
+ * else: what else is changed or staged stays so. Returns the last commit that changed them, which is an earlier one when
+ * they are committed already.
+ */
+export function commitOnly(
+  folder: string,
+  roots: string[],
+  belongs: (path: string) => boolean,
+  onDisk: string[],
+  message: string,
+): string {
+  const staged = paths(folder, 'ls-files', '-z', '--', ...roots).filter(belongs);
+  const all = [...new Set([...onDisk, ...staged, ...filesAt(folder, 'HEAD', roots).filter(belongs)])];
+  // A file that is neither on disk nor in the index is removed from it already, and "add" knows nothing of it.
+  literal(folder, 'add', '--all', '--force', '--', ...new Set([...onDisk, ...staged]));
+  const changed = paths(folder, 'diff', '--cached', '--name-only', '--no-renames', '-z', 'HEAD', '--', ...all);
+  if (changed.length > 0) literal(folder, 'commit', '-m', message, '--only', '--', ...changed);
+  return literal(folder, 'log', '-1', '--format=%H', '--', ...all);
 }

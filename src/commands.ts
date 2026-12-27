@@ -2,12 +2,16 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Refusal } from './refusal.ts';
 import { runChecks } from './checks.ts';
-import { createState, findFeatureFolder, isAlive, log, stateName, updateState, type Commands, type Repo, type State } from './state.ts';
+import { createState, findFeatureFolder, isAlive, readState, log, stateName, updateState, type Commands, type DocumentKind, type Repo, type State } from './state.ts';
 import * as workspace from './workspace.ts';
+import { designProblems, readBreakdown } from './tickets.ts';
+import * as herdr from './herdr.ts';
+import { changesSince, documentKinds, documents, filesOf, fingerprintOf, isText, standingOf, type File, type Standing } from './lifecycle.ts';
 
 type Flags = Record<string, string | boolean | undefined>;
 
 const layout = join(import.meta.dirname, 'layout');
+const plugin = join(import.meta.dirname, '..');
 
 /** The instructions that tell the pinned skills where the Spec and Tickets go. */
 const instructions = {
@@ -15,6 +19,15 @@ const instructions = {
   'docs/agents/issue-tracker.md': 'issue-tracker.md',
   'docs/agents/domain.md': 'domain.md',
 };
+
+/** The settings of the Orchestrator, under which Claude Code asks the user for each of these commands. */
+function writeSettings(folder: string, decisions: string[]): void {
+  // Anywhere in the line, as a rule that starts with the program is passed by `bash -c "..."`, and with nothing before
+  // the name, so that a quoted one is asked about too.
+  const ask = decisions.flatMap((name) => ['Bash', 'PowerShell'].map((shell) => `${shell}(*factory.ts*${name}*)`));
+  mkdirSync(join(folder, '.claude'));
+  writeFileSync(join(folder, '.claude/settings.json'), `${JSON.stringify({ permissions: { ask } }, null, 2)}\n`);
+}
 
 function writeDocuments(folder: string, repos: Repo[]): void {
   const ignored = [...repos.map(({ name }) => `/${name}/`), '/worktrees/', `/${stateName}*`];
@@ -57,7 +70,7 @@ const isInside = (folder: string, outer: string) => {
   return path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path);
 };
 
-export async function init([name, ...given]: string[], flags: Flags): Promise<number> {
+export async function init([name, ...given]: string[], flags: Flags, decisions: string[]): Promise<number> {
   if (!name || given.length === 0) throw new Refusal('Give a name for the Feature and at least one repo.');
   checkFeatureName(name);
   const parent = resolve(typeof flags.in === 'string' ? flags.in : '.');
@@ -102,8 +115,9 @@ export async function init([name, ...given]: string[], flags: Flags): Promise<nu
     }
     workspace.initRepo(folder);
     writeDocuments(folder, repos);
+    writeSettings(folder, decisions);
     workspace.commitAll(folder, `Set up the Feature ${name}`);
-    const state: State = { feature: name, repos, proving: null, log: [] };
+    const state: State = { feature: name, repos, approvals: {}, proving: null, log: [] };
     log(state, `init: ${repos.map((repo) => repo.name).join(', ')}`);
     await createState(folder, state);
   } catch (error) {
@@ -113,7 +127,7 @@ export async function init([name, ...given]: string[], flags: Flags): Promise<nu
 
   console.log(`Feature folder: ${folder}`);
   for (const source of sources) console.log(`  ${source.name}: ${join(folder, source.name)}`);
-  console.log('Next: read each clone, confirm its commands with the user, record them with "repo", then run "prove".');
+  console.log('Next: read each clone, confirm its commands with the user, record them with "confirm-repo", then run "prove".');
   return 0;
 }
 
@@ -128,13 +142,13 @@ function oneOf(flags: Flags, yes: string, no: string): boolean {
 /** Why the Build cannot start, as far as setting up the Feature goes. */
 function obstacles({ repos }: State): string[] {
   return repos.flatMap(({ name, main, role, commands, proof }) => {
-    if (!role) return [`${name}: not confirmed yet. Record it with "repo ${name}".`];
+    if (!role) return [`${name}: not confirmed yet. Record it with "confirm-repo ${name}".`];
     if (role === 'change' && !commands?.test) {
-      return [`${name}: may change and has no test command. Record one with "repo ${name}".`];
+      return [`${name}: may change and has no test command. Record one with "confirm-repo ${name}".`];
     }
     if (!proof) return [`${name}: its commands have not been run on ${main}. Run "prove".`];
     if (!proof.ok) {
-      return [`${name}: "${proof.failure?.command}" failed on ${main}. Correct it with "repo ${name}", then run "prove".`];
+      return [`${name}: "${proof.failure?.command}" failed on ${main}. Correct it with "confirm-repo ${name}", then run "prove".`];
     }
     return [];
   });
@@ -167,7 +181,7 @@ export async function recordRepo([name, ...rest]: string[], flags: Flags): Promi
     else workspace.removeBranch(clonePath, branch, repo.main);
     if (JSON.stringify(repo.commands) !== JSON.stringify(commands)) repo.proof = null;
     Object.assign(repo, { role, gitNetwork, commands });
-    log(state, `repo ${name}: ${JSON.stringify({ role, gitNetwork, ...commands })}`);
+    log(state, `confirm-repo ${name}: ${JSON.stringify({ role, gitNetwork, ...commands })}`);
     return obstacles(state);
   });
 
@@ -187,7 +201,7 @@ function startProving(folder: string) {
       throw new Refusal(`"prove" is running already, as process ${state.proving.pid}. Wait for it to end.`);
     }
     const recorded = state.repos.flatMap(({ name, main, commands }) => (commands ? [{ name, main, commands }] : []));
-    if (recorded.length === 0) throw new Refusal('No commands are recorded yet. Record them with "repo <name>" first.');
+    if (recorded.length === 0) throw new Refusal('No commands are recorded yet. Record them with "confirm-repo <name>" first.');
     for (const { name, main } of recorded) {
       const clonePath = join(folder, name);
       if (workspace.checkedOutBranch(clonePath) !== main) {
@@ -209,7 +223,7 @@ export async function prove(given: string[]): Promise<number> {
       const clonePath = join(folder, name);
       try {
         workspace.fetchMain(clonePath, main);
-        // Under the lock, so that "repo" does not make or remove the branch meanwhile.
+        // Under the lock, so that "confirm-repo" does not make or remove the branch meanwhile.
         await updateState(folder, () => workspace.fastForward(clonePath, main, branch));
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
@@ -244,4 +258,138 @@ export async function prove(given: string[]): Promise<number> {
   const found = await updateState(folder, obstacles);
   console.log(verdict(found));
   return found.length === 0 ? 0 : 1;
+}
+
+export async function open(given: string[]): Promise<number> {
+  if (given.length > 0) throw new Refusal('"open" takes no arguments.');
+  const folder = findFeatureFolder(process.cwd());
+  const { feature } = await readState(folder);
+  try {
+    const terminal = process.env.HC_TERMINAL_ID;
+    if (!terminal) throw new Error('This is no Herdr terminal, as HC_TERMINAL_ID is not set.');
+    const space = herdr.spaceOf(terminal);
+    herdr.openTab({ space, name: feature, folder, argv: ['claude', '--plugin-dir', plugin], focus: true });
+  } catch (error) {
+    throw new Refusal(
+      `No tab could be opened. ${(error as Error).message}\nStart it by hand: cd "${folder}", then run: claude --plugin-dir "${plugin}"`,
+    );
+  }
+  console.log(`Opened the tab "${feature}" in ${folder}. Go on there.`);
+  return 0;
+}
+
+function documentOf(name: string | undefined, rest: string[], usage: string): DocumentKind {
+  const kind = documentKinds.find((each) => each === name);
+  if (!kind || rest.length > 0) throw new Refusal(`Name the document: spec, design or breakdown.\nUsage: ${usage}`);
+  return kind;
+}
+
+/** Why the document as these files are cannot be approved. */
+function problemsOf(folder: string, state: State, kind: DocumentKind, files: File[]): string[] {
+  const { present, place, restsOn } = documents[kind];
+  const problems: string[] = [];
+  if (!present(files.map((file) => file.path))) problems.push(`There is no ${place}. Write it first.`);
+  for (const under of restsOn) {
+    const standing = standingOf(folder, state.approvals, under);
+    if (standing.status === 'approved') continue;
+    const why = standing.status === 'lapsed' ? `lapsed: ${standing.why}` : standing.status;
+    problems.push(`The ${documents[under].title} is ${why}. Approve it first: show ${under}, then approve ${under} <fingerprint>.`);
+  }
+  const text = (path: string) => files.find((file) => file.path === path)?.content.toString('utf8');
+  if (kind === 'design' && text('docs/design.md') !== undefined) problems.push(...designProblems(text('docs/design.md')!));
+  if (kind === 'breakdown') {
+    const onDisk = (of: DocumentKind, path: string) =>
+      filesOf(folder, of).find((file) => file.path === path)?.content.toString('utf8') ?? '';
+    const tickets = files.map(({ path, content }) => ({
+      name: path.slice('docs/issues/'.length, -'.md'.length),
+      markdown: content.toString('utf8'),
+    }));
+    const spec = onDisk('spec', 'docs/spec.md');
+    const design = onDisk('design', 'docs/design.md');
+    problems.push(...readBreakdown({ tickets, spec, design, repos: state.repos, folder }).problems);
+  }
+  return problems;
+}
+
+const listed = (lines: string[]) => lines.map((line) => `  ${line}`).join('\n');
+
+export async function show([name, ...rest]: string[]): Promise<number> {
+  const kind = documentOf(name, rest, 'show <spec|design|breakdown>');
+  const folder = findFeatureFolder(process.cwd());
+  const state = await readState(folder);
+  const files = filesOf(folder, kind);
+  for (const { path, content } of files) {
+    console.log(`===== ${path}`);
+    console.log(isText(content) ? content.toString('utf8') : `(not text, ${content.length} bytes)`);
+  }
+
+  const approval = state.approvals[kind];
+  if (approval) {
+    const changes = changesSince(folder, kind, approval);
+    console.log(`===== Changes since it was approved: ${changes.length === 0 ? 'none' : ''}`);
+    for (const { path, how } of changes) {
+      console.log(`${how}: ${path}`);
+      if (how === 'changed') console.log(workspace.changesFrom(folder, approval.commit, path));
+    }
+  }
+
+  const problems = problemsOf(folder, state, kind, files);
+  if (problems.length > 0) console.log(`===== Approving it would be refused:\n${listed(problems)}`);
+  if (files.length > 0) console.log(`===== Fingerprint: ${fingerprintOf(files)}`);
+  return 0;
+}
+
+export async function approve([name, given, ...rest]: string[]): Promise<number> {
+  const usage = 'approve <spec|design|breakdown> <fingerprint>';
+  const kind = documentOf(name, rest, usage);
+  if (!given) throw new Refusal(`Give the fingerprint that "show ${kind}" printed.\nUsage: ${usage}`);
+  const folder = findFeatureFolder(process.cwd());
+  const { title, roots, belongs, restsOn, present } = documents[kind];
+
+  const commit = await updateState(folder, (state) => {
+    const files = filesOf(folder, kind);
+    const fingerprint = fingerprintOf(files);
+    const problems = problemsOf(folder, state, kind, files);
+    const changed = () =>
+      `What is there now is not what was shown as ${given}. Run "show ${kind}" again, and approve what it prints.`;
+    if (present(files.map((file) => file.path)) && fingerprint !== given) problems.unshift(changed());
+    if (problems.length > 0) throw new Refusal(`The ${title} is not approved:\n${listed(problems)}`);
+
+    const message = `Feature ${state.feature}: approve the ${title}`;
+    const commit = workspace.commitOnly(folder, roots, belongs, files.map((file) => file.path), message);
+    const held = files.map(({ path }) => ({ path, content: workspace.fileAt(folder, commit, path) }));
+    if (fingerprintOf(held) !== fingerprint) throw new Refusal(changed());
+
+    state.approvals[kind] = {
+      commit,
+      fingerprint,
+      restsOn: Object.fromEntries(restsOn.map((under) => [under, state.approvals[under]!.fingerprint])),
+      at: new Date().toISOString(),
+    };
+    log(state, `approve ${kind}: ${fingerprint} at ${commit}`);
+    return commit;
+  });
+
+  console.log(`The ${title} is approved, as of commit ${commit.slice(0, 10)}.`);
+  return 0;
+}
+
+const standingLine = (standing: Standing) =>
+  standing.status === 'lapsed' ? `lapsed, as ${standing.why}` : standing.status;
+
+export async function status(given: string[]): Promise<number> {
+  if (given.length > 0) throw new Refusal('"status" takes no arguments.');
+  const folder = findFeatureFolder(process.cwd());
+  const state = await readState(folder);
+  console.log(`Feature ${state.feature}`);
+  console.log('Repos:');
+  for (const { name, role } of state.repos) {
+    console.log(`  ${name}: ${role === 'change' ? 'may change' : (role ?? 'not confirmed')}`);
+  }
+  console.log(verdict(obstacles(state)));
+  console.log('Documents:');
+  for (const kind of documentKinds) {
+    console.log(`${documents[kind].title}: ${standingLine(standingOf(folder, state.approvals, kind))}`);
+  }
+  return 0;
 }

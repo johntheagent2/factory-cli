@@ -11,7 +11,7 @@ async function feature(code = 0) {
   const work = tempDir();
   await ok(work, 'init', 'greeting', web.checkout);
   const folder = join(work, 'greeting');
-  await ok(folder, 'repo', 'web', '--change', '--no-git-network', '--test=node check.mjs');
+  await ok(folder, 'confirm-repo', 'web', '--change', '--no-git-network', '--test=node check.mjs');
   return { web, folder, clone: join(folder, 'web') };
 }
 
@@ -65,7 +65,7 @@ describe('prove fetches', () => {
     await ok(work, 'init', 'greeting', web.checkout, library.checkout);
     const folder = join(work, 'greeting');
     for (const name of ['web', 'library']) {
-      await ok(folder, 'repo', name, '--change', '--no-git-network', '--test=git status');
+      await ok(folder, 'confirm-repo', name, '--change', '--no-git-network', '--test=git status');
     }
     renameSync(web.remote, `${web.remote}.away`);
 

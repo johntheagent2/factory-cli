@@ -28,7 +28,7 @@ async function appears(file: string) {
 }
 
 const record = (folder: string, name: string, test = 'node slow.mjs') =>
-  ok(folder, 'repo', name, '--change', '--no-git-network', `--test=${test}`);
+  ok(folder, 'confirm-repo', name, '--change', '--no-git-network', `--test=${test}`);
 
 const lockOf = (folder: string) => `${stateFile(folder)}.lock`;
 

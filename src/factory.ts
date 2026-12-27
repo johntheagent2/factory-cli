@@ -1,10 +1,16 @@
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
-import { init, prove, recordRepo } from './commands.ts';
+import { approve, init, open, prove, recordRepo, show, status } from './commands.ts';
 import { Refusal } from './refusal.ts';
 
 interface Command {
   usage: string;
   options: ParseArgsOptionsConfig;
+  /**
+   * A decision of the user, for which the settings of a Feature folder have Claude Code ask them. The rule takes any line
+   * with the name in it after "factory.ts". So the name of a decision is in no other command's name, and unlikely in a
+   * path.
+   */
+  decision?: true;
   /** Returns the exit code. */
   run: (args: string[], flags: Record<string, string | boolean | undefined>) => number | Promise<number>;
 }
@@ -13,11 +19,11 @@ const commands: Record<string, Command> = {
   init: {
     usage: 'init <name> <repo>... [--in <folder>]',
     options: { in: { type: 'string' } },
-    run: init,
+    run: (args, flags) => init(args, flags, decisions),
   },
-  repo: {
+  'confirm-repo': {
     usage:
-      'repo <name> (--change | --read-only) (--git-network | --no-git-network) [--install=<command>] [--typecheck=<command>] [--test=<command>]',
+      'confirm-repo <name> (--change | --read-only) (--git-network | --no-git-network) [--install=<command>] [--typecheck=<command>] [--test=<command>]',
     options: {
       change: { type: 'boolean' },
       'read-only': { type: 'boolean' },
@@ -27,10 +33,17 @@ const commands: Record<string, Command> = {
       typecheck: { type: 'string' },
       test: { type: 'string' },
     },
+    decision: true,
     run: recordRepo,
   },
   prove: { usage: 'prove', options: {}, run: prove },
+  open: { usage: 'open', options: {}, run: open },
+  status: { usage: 'status', options: {}, run: status },
+  show: { usage: 'show <spec|design|breakdown>', options: {}, run: show },
+  approve: { usage: 'approve <spec|design|breakdown> <fingerprint>', options: {}, decision: true, run: approve },
 };
+
+const decisions = Object.keys(commands).filter((name) => commands[name].decision);
 
 const usage = () =>
   `Usage: node factory.ts <command> ...\n${Object.values(commands)
