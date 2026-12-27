@@ -25,4 +25,4 @@ Tried with a real Orchestrator on two sample repos whose remotes were local fold
 
 The command is `land-repo` and not `land`: the rule that asks the user would have matched every command with "land" in its text, such as a comment on a landing page.
 
-A Feature folder made before this merge is refused as damaged, as its state lacks what the landing keeps. None is in use.
+A Feature folder made before this merge is refused as damaged, as its state lacks what the landing keeps. Whether the user has one was not checked. Start such a Feature anew with `init`.
