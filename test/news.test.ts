@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
-import { builder, built, deslopped } from './builds.ts';
+import { builder, built, deslopped, reviewer } from './builds.ts';
 import { factoryWith, startFactoryWith, stateFile, stateOf, type Herdr } from './support.ts';
 
 const ticketOf = (folder: string, name: string) =>
@@ -180,5 +180,61 @@ describe('a session with no turn yet', () => {
     expect(await news(folder, fake)).toContain(`01-a: its session in the tab "01-a" ${said}`);
     await run('pause');
     expect(touched(fake, terminal)).toEqual([]);
+  });
+});
+
+describe('news of an Impact check', () => {
+  const contracts = ['Greeting'];
+
+  /** "01-a" raises a Blocker that names a Contract, and "02-b" has passed its checks and review. No "next" has run since. */
+  async function checkDue() {
+    const setup = await built({ '01-a': {}, '02-b': {} }, { contracts, reviews: 'by hand' });
+    const { folder, fake, run } = setup;
+    await run('next');
+    await builder(folder, '01-a', fake).raise({ inQuestion: contracts });
+    const b = builder(folder, '02-b', fake);
+    b.commit('b.txt', 'b\n');
+    await b.report();
+    await deslopped(folder, fake, '02-b');
+    await run('next');
+    await reviewer(folder, '02-b', fake).review();
+    return setup;
+  }
+
+  const impactKeys = (folder: string) => stateOf(folder).told.filter((key: string) => key.startsWith('impact '));
+
+  it('is told once, unless "next" has printed the check, and not while paused', async () => {
+    const { folder, fake, run } = await checkDue();
+
+    await run('pause');
+    expect(await news(folder, fake)).not.toContain('Impact check');
+    expect(await run('next')).not.toContain('an Impact check is due');
+    await run('resume');
+    const said = await news(folder, fake);
+    expect(said).toContain('02-b: an Impact check is due. Run "next"');
+    expect(impactKeys(folder)).toHaveLength(1);
+
+    alter(folder, (state) => void (state.told = []));
+    expect(await run('next')).toContain('an Impact check is due');
+    expect(impactKeys(folder)).toHaveLength(1);
+    const later = waiting(folder, fake);
+    await delay(5000);
+    expect(later.ended()).toBe(false);
+    later.child.kill();
+    await later.exit;
+  });
+
+  it('takes a verdict while the Build is paused, and merges nothing until it is resumed', async () => {
+    const { folder, run } = await checkDue();
+    const id = /impact 02-b ([0-9a-f]{12}) /.exec(await run('next'))![1]!;
+    await run('pause');
+
+    await run('impact', '02-b', id, '1', 'not-affected', 'It adds a file of its own.');
+    await run('next');
+    expect(ticketOf(folder, '02-b')).toMatchObject({ state: 'running', step: 'merge' });
+
+    await run('resume');
+    await run('next');
+    expect(ticketOf(folder, '02-b').state).toBe('merged');
   });
 });

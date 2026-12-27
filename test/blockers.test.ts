@@ -116,7 +116,9 @@ describe('raising a Blocker', () => {
     expect(refused.stderr).toContain('No report is expected');
 
     await report(folder, fake, '04-d');
-    await run('next');
+    // It declares nothing, so it is read before it merges, as the Blocker names a Contract.
+    const id = /impact 04-d ([0-9a-f]{12}) /.exec(await run('next'))![1]!;
+    await run('impact', '04-d', id, '1', 'not-affected', 'It greets nobody.');
     await run('next');
     expect(statesOf(folder)).toEqual({ '01-a': 'paused', '02-b': 'held', '03-c': 'stopped', '04-d': 'merged' });
     // Three Implementers, and the deslop and Reviewer of "04-d".

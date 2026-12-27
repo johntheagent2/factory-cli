@@ -832,14 +832,16 @@ export async function showBlocker([number, ...rest]: string[]): Promise<number> 
   if (!number || rest.length > 0) throw new Refusal('Give the number of one Blocker.\nUsage: blocker <number>');
   const state = await readState(findFeatureFolder(process.cwd()));
   const blocker = blockerNumbered(state, number);
-  const affected = blocker.affected.map(({ ticket, why }) => {
+  const affected = blocker.affected.map(({ ticket, why, verdict, reason }) => {
     const found = state.tickets.find((each) => each.name === ticket)!;
     const reasons = {
       declared: 'declares a name in question',
       amended: 'is changed by the drafted Amendment',
+      impact: verdict === 'unclear' ? 'may use a name in question' : 'uses a name in question',
       dependent: 'depends on an affected Ticket',
     };
-    return `${ticket}: ${found.state}, as it ${reasons[why]}`;
+    const shown = why === 'impact' ? `, as the Impact check found that it ${reasons[why]}: ${reason}` : `, as it ${reasons[why]}`;
+    return `${ticket}: ${found.state}${shown}`;
   });
   console.log(
     [

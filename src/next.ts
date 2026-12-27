@@ -23,6 +23,7 @@ import {
 import * as workspace from './workspace.ts';
 import { labelsOf, plugin, reportsOf, reviewerPointers, sessionArgv, tabName, worktreeOf } from './sessions.ts';
 import * as herdr from './herdr.ts';
+import { diffIdBetween, impactsDue, impactWaitOf, unreadFor, writeImpactChecks } from './impact.ts';
 import { concerns, raiseBlocker, unsettled, applyBlockers } from './blockers.ts';
 import { deliver, needOf, type Need } from './attention.ts';
 import { arrive, carryOn, interruptPaused } from './pause.ts';
@@ -502,6 +503,7 @@ const check: Action = async (folder, name) => {
     return;
   }
   const { failure, base, head } = await checkWithAndWithoutDeslop(folder, name);
+  const diff = failure ? '' : diffIdBetween(join(folder, ticketNamed(state, name).repo), base, head!);
   const outcome = await updateState(folder, (now) => {
     const ticket = ticketNamed(now, name);
     if (!marked(ticket, 'checks')) return null;
@@ -519,7 +521,7 @@ const check: Action = async (folder, name) => {
       log(now, `${name}: ${failure.reason}`);
       return failure.reason;
     }
-    ticket.checked = { base, commit: head! };
+    ticket.checked = { base, commit: head!, diff };
     ticket.step = stepAfterChecks(ticket);
     log(now, `${name}: the checks passed on ${head}`);
     return 'the checks passed';
@@ -746,6 +748,12 @@ const raisedBy = ({ ticket: raiser, from }: Blocker, ticket: Ticket) => {
 /** The Blockers that stopped or held the Ticket, which its Implementer has not been told of. */
 const untoldOf = (state: State, ticket: Ticket) => state.blockers.filter((blocker) => ticket.untold.includes(blocker.number));
 
+/** What the Impact check said of the Ticket, if it is the reason it waited. */
+const foundBy = ({ affected }: Blocker, ticket: Ticket) =>
+  affected
+    .filter((each) => each.ticket === ticket.name && each.why === 'impact')
+    .map(({ reason }) => `The Impact check found your work affected: ${reason}`);
+
 /** What became of each of them: its answer and the documents it changed, or that it does not touch the Ticket. */
 function settledFor(folder: string, state: State, ticket: Ticket, documentsChanged: string): string[] {
   return untoldOf(state, ticket).flatMap((blocker) => [
@@ -756,6 +764,7 @@ function settledFor(folder: string, state: State, ticket: Ticket, documentsChang
     ...(blocker.renewsAttempts && blocker.ticket === ticket.name
       ? ['What failed last:', ...blocker.evidence.split(/\r?\n/).slice(-linesSent)]
       : []),
+    ...foundBy(blocker, ticket),
     ...(blocker.settled
       ? [`The user's answer: ${blocker.settled.answer}`]
       : ['A change of the documents was drafted for it, which does not touch your Ticket after all.']),
@@ -1139,12 +1148,19 @@ export async function next(given: string[]): Promise<number> {
 
 export const nextKey = ({ kind, ticket }: Due) => `next ${kind} ${ticket.name}`;
 
+/**
+ * Whether a Ticket waits for an Impact check. Asked in the same step that claims a merge, so that no Blocker comes
+ * between the two.
+ */
+const waitsForImpact = (state: State) => (ticket: Ticket) => unreadFor(state.blockers, ticket).length > 0;
+
 /** What a "next" that starts now would do, apart from looking at what is at work. */
 export function dueNow(folder: string, state: State): Due[] {
   const tickets = structuredClone(state.tickets);
   settle(tickets);
   const frozen = baselineProblems(folder, state).length > 0;
-  return due(tickets, frozen, new Set(), isAlive, Boolean(state.paused)).filter((each) => each.kind !== 'watch');
+  const found = due(tickets, frozen, new Set(), isAlive, waitsForImpact(state), Boolean(state.paused));
+  return found.filter((each) => each.kind !== 'watch');
 }
 
 async function doAllDue(folder: string): Promise<number> {
@@ -1161,7 +1177,8 @@ async function doAllDue(folder: string): Promise<number> {
         raised = raiseStuck(state);
         orchestrator = state.orchestrator;
         settle(state.tickets);
-        const found = due(state.tickets, baselineProblems(folder, state).length > 0, skipped, isAlive, Boolean(state.paused));
+        const frozen = baselineProblems(folder, state).length > 0;
+        const found = due(state.tickets, frozen, skipped, isAlive, waitsForImpact(state), Boolean(state.paused));
         found.forEach((each) => claim(state, each));
         return found.map(({ kind, ticket }) => ({ kind, name: ticket.name }));
       });
@@ -1191,7 +1208,23 @@ async function doAllDue(folder: string): Promise<number> {
     say(name, `left to another "next" (process ${job.pid}), which ${what}`);
   }
   console.log(ticketReport(folder, state));
+  await printImpactChecks(folder, state);
   return failed ? 1 : 0;
+}
+
+/**
+ * Prints the Impact checks that are due, and notes them as told, so that "news" does not tell of them again. Nothing is
+ * asked while nothing merges: the Build is paused, or a document is not approved as it is.
+ */
+async function printImpactChecks(folder: string, state: State): Promise<void> {
+  if (state.paused || baselineProblems(folder, state).length > 0) return;
+  const lines = writeImpactChecks(folder, state);
+  if (lines.length === 0) return;
+  for (const line of lines) console.log(line);
+  const keys = impactsDue(state).map(({ key }) => key);
+  await updateState(folder, (now) => {
+    now.told = [...new Set([...now.told, ...keys])];
+  });
 }
 
 /** What the command that has a Ticket in hand does with it. */
@@ -1253,6 +1286,8 @@ function waitsFor(state: State, ticket: Ticket, frozen: boolean): string | null 
     return busy ? 'its Reviewer to be asked' : '"next", to ask its Reviewer to read again';
   }
   if (frozen) return approvals;
+  const reading = impactWaitOf(state.blockers, ticket);
+  if (reading) return reading;
   const before = mergingIn(state.tickets, ticket.repo, isAlive);
   return before && before !== ticket ? `its turn to merge in ${ticket.repo}, after ${before.name}` : 'the merge';
 }

@@ -6,8 +6,9 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { needOf, type Need } from './attention.ts';
 import * as herdr from './herdr.ts';
+import { impactsDue } from './impact.ts';
 import { deslopMinutes, type Due } from './lifecycle.ts';
-import { dueNow, isStuck, nextKey } from './next.ts';
+import { baselineProblems, dueNow, isStuck, nextKey } from './next.ts';
 import { Refusal } from './refusal.ts';
 import { tabName } from './sessions.ts';
 import { findFeatureFolder, isAlive, readState, updateState, type AgentRole, type State, type Ticket } from './state.ts';
@@ -17,6 +18,8 @@ const lookEveryMs = 3000;
 interface Item {
   key: string;
   line: string;
+  /** It holds, so that what was told of it stays told, and is no news now. */
+  quiet?: boolean;
 }
 
 interface Seen {
@@ -83,6 +86,14 @@ const what: Partial<Record<Due['kind'], string>> = {
   putback: 'put its worktree back',
 };
 
+/** The Impact checks that wait, which "next" prints. */
+function impactNews(folder: string, state: State): Item[] {
+  const due = impactsDue(state);
+  if (due.length === 0) return [];
+  const quiet = state.nexts.some(isAlive) || Boolean(state.paused) || baselineProblems(folder, state).length > 0;
+  return due.map(({ name, key }) => ({ key, line: `${name}: an Impact check is due. Run "next", which prints it.`, quiet }));
+}
+
 /** What "next" has to do while none runs, such as after a line that was lost. */
 function nextNews(folder: string, state: State): Item[] {
   if (state.nexts.some(isAlive)) return [];
@@ -110,7 +121,7 @@ function look(folder: string, state: State): Seen {
   for (const ticket of state.tickets) {
     for (const role of Object.keys(ticket.sessions) as AgentRole[]) sessionNews(state, ticket, role, seen);
   }
-  seen.items.push(...nextNews(folder, state));
+  seen.items.push(...impactNews(folder, state), ...nextNews(folder, state));
   return seen;
 }
 
@@ -118,7 +129,7 @@ function look(folder: string, state: State): Seen {
 function toldAfter(told: string[], { items, unknown }: Seen) {
   const holds = new Set(items.map((item) => item.key));
   const kept = told.filter((key) => holds.has(key) || unknown.some((terminal) => key.startsWith(`${terminal} `)));
-  const fresh = items.filter((item) => !told.includes(item.key));
+  const fresh = items.filter((item) => !item.quiet && !told.includes(item.key));
   return { fresh, told: [...kept, ...fresh.map((item) => item.key)] };
 }
 
