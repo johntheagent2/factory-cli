@@ -59,6 +59,17 @@ export interface Session {
   tab: string | null;
   /** Set once its tab is closed or gone. */
   closed: boolean;
+  /** When its terminal was recorded. */
+  startedAt?: string;
+  /** When the script last typed a message into it. */
+  sentAt?: string;
+  /** Set once its first message was sent again, as it was lost. */
+  resent?: boolean;
+  /**
+   * Set by a pause: an object while the session is still to be interrupted, with the process that is doing that, and
+   * "interrupted" once it was at work and is to be told to go on after "resume".
+   */
+  pause?: { pid: number | null } | 'interrupted';
 }
 
 /** The agents that run in a tab of their own for a Ticket. */
@@ -138,8 +149,10 @@ export interface Running {
 /** A command of the script doing something for a Ticket that another must not do at the same time. */
 export interface Job {
   /** "resume" sends an Implementer the answers to the Blockers that stopped it, and "restart" starts a Ticket over. */
-  kind: 'open' | 'watch' | 'putback' | 'checks' | 'review' | 'send' | 'resume' | 'merge' | 'close' | 'restart';
+  kind: 'open' | 'watch' | 'putback' | 'checks' | 'review' | 'send' | 'resume' | 'carry-on' | 'merge' | 'close' | 'restart';
   pid: number;
+  /** Set on checks that a pause cut short, whose result does not count. */
+  cut?: boolean;
   /** While the checks run: the command of the repo that runs now. It outlives the script when that is ended. */
   command?: Running;
 }
@@ -245,6 +258,12 @@ export interface State {
   approvals: Approvals;
   /** Set once the Build has started. */
   build: { startedAt: string } | null;
+  /** Set while the whole Build is paused, which is not a state of a Ticket. */
+  paused: { at: string } | null;
+  /** The processes of "next" that run, the process of the "news" that looks, and the news that was told and still holds. */
+  nexts: number[];
+  newsPid: number | null;
+  told: string[];
   /** The terminal of the Orchestrator, which last ran "build" or "next". */
   orchestrator: string | null;
   tickets: Ticket[];

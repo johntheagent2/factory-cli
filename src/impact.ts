@@ -92,6 +92,12 @@ function questionOf(folder: string, state: State, ticket: Ticket, blockers: Bloc
   ].join('\n\n');
 }
 
+/** The Tickets that wait for a check, each with the key by which the news of it is told once for each check id. */
+export const impactsDue = (state: State) =>
+  state.tickets
+    .filter((ticket) => unreadFor(state.blockers, ticket).length > 0)
+    .map((ticket) => ({ name: ticket.name, key: `impact ${ticket.name} ${idOf(ticket)}` }));
+
 /**
  * Writes the diff and the question of each check that is due into the report folder of its Ticket, and returns what the
  * Orchestrator is told of them.
