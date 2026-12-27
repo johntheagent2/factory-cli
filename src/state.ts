@@ -32,7 +32,22 @@ export interface Repo {
   proof: Proof | null;
 }
 
+export type DocumentKind = 'spec' | 'design' | 'breakdown';
+
+/** The user's approval of a document, which holds only while what it was given for is still so. */
+export interface Approval {
+  /** The commit of the Feature folder that holds what was approved. */
+  commit: string;
+  fingerprint: string;
+  /** The fingerprints of the approvals it rests on, as they were when it was given. */
+  restsOn: Partial<Record<DocumentKind, string>>;
+  at: string;
+}
+
+export type Approvals = Partial<Record<DocumentKind, Approval>>;
+
 export interface State {
+  approvals: Approvals;
   feature: string;
   repos: Repo[];
   /** The process that is running the commands of the repos, while one is. */
@@ -155,14 +170,18 @@ async function writeState(folder: string, state: State): Promise<void> {
 
 export const createState = (folder: string, state: State) => writeState(folder, state);
 
+/** The state as it was last written, without waiting for its lock, which a write does not need to be read. */
+export async function readState(folder: string): Promise<State> {
+  return JSON.parse(await patiently(() => readFileSync(join(folder, stateName), 'utf8'))) as State;
+}
+
 /**
  * Reads the state, lets `change` alter it, and writes it, with no other command in between. Nothing is written when
  * `change` throws. It is to be short: a check or a clone never runs in it.
  */
 export function updateState<T>(folder: string, change: (state: State) => T): Promise<T> {
   return locked(folder, async () => {
-    const text = await patiently(() => readFileSync(join(folder, stateName), 'utf8'));
-    const state = JSON.parse(text) as State;
+    const state = await readState(folder);
     const result = change(state);
     await writeState(folder, state);
     return result;

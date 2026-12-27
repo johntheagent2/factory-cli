@@ -42,6 +42,7 @@ describe('init', () => {
     write(folder, 'docs/spec.md', '# Spec\n');
     expect(git(folder, 'status', '--porcelain')).toBe('?? docs/spec.md');
     expect(git(folder, 'ls-files').split('\n').sort()).toEqual([
+      '.claude/settings.json',
       '.gitignore',
       'CLAUDE.md',
       'docs/agents/domain.md',

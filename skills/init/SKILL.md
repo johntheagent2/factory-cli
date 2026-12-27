@@ -15,7 +15,7 @@ node "${CLAUDE_PLUGIN_ROOT}/src/factory.ts" <command> ...
 
 When it refuses, it says why and what to do instead. Tell the user, and do not work around it.
 
-To change the commands of a Feature that is already set up, work from inside its folder and start at step 2.
+To change the commands of a Feature that is already set up, work from inside its folder, start at step 2 and stop after step 5.
 
 ## 1. Make the Feature folder
 
@@ -73,3 +73,11 @@ For each repo with recorded commands it fetches the remote, fast-forwards the cl
 When a command fails, show the user its output. Agree on a corrected command, then repeat steps 4 and 5. When the code on the main branch is what is broken, say so; do not edit anything in the clones. Once it is fixed on the remote, run `prove` again.
 
 When it refuses a repo (the remote cannot be fetched, or the clone has commits or changes of its own), show the user the reason and what it says to do. Do not run a command that drops work before they agree.
+
+## 6. Open the Feature's tab
+
+```
+open
+```
+
+It opens a Herdr tab in the Feature folder, with Claude Code and this plugin, under the settings that have the user asked for each of their decisions. The user goes on there, so end by telling them that. When it refuses, pass on how to start it by hand.

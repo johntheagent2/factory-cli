@@ -1,16 +1,24 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { afterEach } from 'vitest';
+import { afterAll, afterEach, beforeEach } from 'vitest';
 
 const script = resolve(import.meta.dirname, '../src/factory.ts');
 
 const directories: string[] = [];
 
-afterEach(() => {
-  for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+const removeFrom = (start: number) => {
+  for (const dir of directories.splice(start)) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+};
+
+// What a test makes goes when it ends. What the set-up of a whole file makes is kept until the file ends.
+let shared = 0;
+beforeEach(() => {
+  shared = directories.length;
 });
+afterEach(() => removeFrom(shared));
+afterAll(() => removeFrom(0));
 
 export function tempDir(): string {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'factory-')));
@@ -25,8 +33,17 @@ writeFileSync(
 );
 process.on('exit', () => rmSync(dirname(gitConfig), { recursive: true, force: true }));
 
-/** The environment of every process of a test, so that the user's git config plays no part. */
-const env = { ...process.env, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1' };
+/**
+ * The environment of every process of a test, so that the user's git config plays no part and the user's Herdr is never
+ * reached: `FACTORY_HERDR` names a file that is not there, unless a test puts the stand-in in its place.
+ */
+const env: NodeJS.ProcessEnv = {
+  ...process.env,
+  GIT_CONFIG_GLOBAL: gitConfig,
+  GIT_CONFIG_NOSYSTEM: '1',
+  FACTORY_HERDR: join(dirname(gitConfig), 'no-herdr.mjs'),
+};
+delete env.HC_TERMINAL_ID;
 
 export function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -69,13 +86,42 @@ export interface Result {
   stderr: string;
 }
 
-/** Runs the script as a user or an agent does, from this folder. */
-export function factory(cwd: string, ...args: string[]): Promise<Result> {
+/** Runs the script as a user or an agent does, from this folder, with these variables in its environment too. */
+export function factoryWith(extra: NodeJS.ProcessEnv, cwd: string, ...args: string[]): Promise<Result> {
   return new Promise((done) => {
-    const child = execFile(process.execPath, [script, ...args], { cwd, env }, (_error, stdout, stderr) =>
+    const options = { cwd, env: { ...env, ...extra } };
+    const child = execFile(process.execPath, [script, ...args], options, (_error, stdout, stderr) =>
       done({ code: child.exitCode, stdout, stderr }),
     );
   });
+}
+
+export const factory = (cwd: string, ...args: string[]) => factoryWith({}, cwd, ...args);
+
+export interface Herdr {
+  /** What to run the script with, so that it reaches the stand-in as if from this terminal. */
+  env: NodeJS.ProcessEnv;
+  /** Every call so far, as the program and its arguments. */
+  calls: () => string[][];
+}
+
+/** A stand-in for Herdr's programs, which answers as told by the start of a command line. */
+export function herdr(answers: Record<string, { code?: number; output?: string }>, terminal = 't1'): Herdr {
+  const folder = tempDir();
+  const file = join(folder, 'herdr.mjs');
+  copyFileSync(join(import.meta.dirname, 'herdr-stand-in.mjs'), file);
+  writeFileSync(join(folder, 'answers.json'), JSON.stringify(answers));
+  const log = join(folder, 'calls.jsonl');
+  return {
+    env: { FACTORY_HERDR: file, HC_TERMINAL_ID: terminal },
+    calls: () =>
+      existsSync(log)
+        ? readFileSync(log, 'utf8')
+            .trim()
+            .split('\n')
+            .map((line) => JSON.parse(line) as string[])
+        : [],
+  };
 }
 
 /** The same, for a command that the test ends itself. */
