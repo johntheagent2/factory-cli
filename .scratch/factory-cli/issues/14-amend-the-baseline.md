@@ -6,7 +6,7 @@
 
 **Blocked by:** 12 (Raise a Blocker, stop who is affected, answer and resume)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] The draft is kept apart from the approved documents, so that a Ticket that carries on never reads it
 - [ ] The user sees the exact difference before the prompt, and approving commits just that
