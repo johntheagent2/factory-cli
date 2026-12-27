@@ -1,5 +1,6 @@
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
-import { approve, build, init, next, open, prove, recordRepo, reportDone, show, status } from './commands.ts';
+import { approve, build, init, open, prove, recordRepo, reportDone, show, status } from './commands.ts';
+import { next } from './next.ts';
 import { Refusal } from './refusal.ts';
 
 interface Command {
