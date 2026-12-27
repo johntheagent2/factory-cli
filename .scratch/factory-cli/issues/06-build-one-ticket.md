@@ -8,7 +8,7 @@ Only Herdr is faked in the tests. The stand-in made here serves all later Ticket
 
 **Blocked by:** 03 (Approve documents so that only the user's confirmation counts)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] `next` does everything that is due, ends, and says what is under way. Run again with nothing new, it changes nothing
 - [ ] The Build does not start without the three approvals, or while a repo's commands are not proven

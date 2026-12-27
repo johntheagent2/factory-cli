@@ -6,7 +6,7 @@
 
 **Blocked by:** 03 (Approve documents so that only the user's confirmation counts), 04 (Interview, Spec and Goldfish review)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] `/factory:design` writes a design with modules, test seams, diagrams, a section on Contracts and a section on breaking changes
 - [ ] The design is run through the pinned `humanizer` after the Goldfish review, without changing what it decides or any name of a Contract
