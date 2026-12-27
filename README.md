@@ -11,6 +11,29 @@ To try it in one session: `claude --plugin-dir <this folder>`.
 | Skill | Does |
 |---|---|
 | `/factory:init <name> <repo>...` | Makes the Feature folder, has you confirm each repo's commands, runs them on the main branch and opens the Feature's tab |
+| `/factory:grill-with-docs` | Interviews you with recommended answers, and writes terms to `docs/GLOSSARY.md` and lasting decisions to `docs/adr/` |
+| `/factory:to-spec` | Writes the Spec to `docs/spec.md` from the conversation |
+| `/factory:goldfish [document]` | Has the Spec reviewed by two agents that never saw the conversation, and shows you what was done with each finding |
+
+The last three are typed in the Feature folder. `grill-with-docs` runs on `/factory:grilling` and `/factory:domain-modeling`, and `/factory:research` reads up on a question.
+
+## The Goldfish
+
+`goldfish` starts one fresh subagent for comprehension and one for zoom-out, at the same time. Each can only read (Opus, high effort) and is given the paths of the Spec, the glossary and the clones, and nothing of the conversation. Your session then takes up each finding or says why not, and shows you all of them in one table. It approves nothing. Only the Spec has reviews so far; other documents are refused.
+
+## The copied skills
+
+| Folder | Holds |
+|---|---|
+| `skills/<name>/` | The skill in use |
+| `upstream/originals/<name>/` | The untouched original, all its files |
+| `upstream/changes/<name>.patch` | What is changed here, only for a changed skill |
+| `upstream/sources.json` | For each skill its repo, path, commit, version, licence and what was changed, or that it is the plugin's own |
+| `upstream/licenses/` | The licences |
+
+- **The original with its patch is the skill in use**, byte for byte. To change a pinned skill, edit it in `skills/`, then write the patch again as a diff from the original, with paths relative to the skill's folder, and say in `sources.json` what and why.
+- **The Goldfish reviews are adapted**, too different from their originals for a patch. Their originals are kept and `sources.json` marks them.
+- **No skill or agent names a skill, agent or command that the plugin does not have**, and one that calls another calls it as `factory:<name>`.
 
 ## The script
 
@@ -101,4 +124,4 @@ npm run typecheck
 npm test
 ```
 
-Tests run the script as a process, with temporary folders and local bare repos as remotes (`test/support.ts`). They use neither the network nor your git config. Herdr's programs are faked: with `FACTORY_HERDR` set, the script runs `node <that file> <hc|herdr-app> <args...>` instead, and every test sets it.
+Tests run the script as a process, with temporary folders and local bare repos as remotes (`test/support.ts`). They use neither the network nor your git config. The one exception is `test/skills.test.ts`, which reads the plugin's own skills and agents. Herdr's programs are faked: with `FACTORY_HERDR` set, the script runs `node <that file> <hc|herdr-app> <args...>` instead, and every test sets it.

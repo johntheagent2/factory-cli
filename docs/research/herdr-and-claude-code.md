@@ -84,3 +84,7 @@ PreToolUse hooks also ran for the subagent's call, with its `agent_id`.
 - For a worktree the question is about the clone it belongs to. After the answer for one worktree, a session started later in another did not ask. Sessions that were already open still waited for their own answer.
 - The first message was kept and was carried out after the answer.
 - The answer is stored in `~/.claude.json` for each folder, and stays there after the folder is deleted.
+
+## Sending text to a session
+
+`hc send` from one agent's terminal to another wraps the text as `<hc from="t3y">...</hc>`. The agent reads it as a message, so a slash command sent this way does not run, and a skill that only the user may start is refused. A slash command given as the first message at launch does run, also together with `--resume`.
