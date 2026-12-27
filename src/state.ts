@@ -1,0 +1,170 @@
+import { existsSync, linkSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { Refusal } from './refusal.ts';
+
+export const stateName = 'factory-state.json';
+
+export interface Commands {
+  install: string;
+  typecheck: string;
+  test: string;
+}
+
+/** The result of running the commands on the main branch. */
+export interface Proof {
+  commit: string;
+  ok: boolean;
+  /** The first command that failed, how it exited and the end of what it printed. */
+  failure?: { command: string; exitCode: number | null; output: string };
+}
+
+/** A repo of the Feature. What the user has not yet confirmed is null. */
+export interface Repo {
+  /** The folder of its clone in the Feature folder. */
+  name: string;
+  remote: string;
+  /** The branch its remote names as the default. */
+  main: string;
+  role: 'change' | 'read-only' | null;
+  commands: Commands | null;
+  gitNetwork: boolean | null;
+  proof: Proof | null;
+}
+
+export interface State {
+  feature: string;
+  repos: Repo[];
+  /** The process that is running the commands of the repos, while one is. */
+  proving: { pid: number; startedAt: string } | null;
+  log: { at: string; text: string }[];
+}
+
+export const log = (state: State, text: string) => void state.log.push({ at: new Date().toISOString(), text });
+
+/** The Feature folder that this folder is in. */
+export function findFeatureFolder(from: string): string {
+  for (let folder = resolve(from); ; folder = dirname(folder)) {
+    if (existsSync(join(folder, stateName))) return folder;
+    if (folder === dirname(folder)) {
+      throw new Refusal(
+        `${from} is in no Feature folder. Run the command in one, or make one with: init <name> <repo>...`,
+      );
+    }
+  }
+}
+
+export function isAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** What Windows answers while another process has the file open, or is deleting it. */
+const busy = new Set(['EPERM', 'EACCES', 'EBUSY']);
+
+const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code ?? '';
+
+const patienceMs = 30_000;
+
+async function patiently<T>(run: () => T): Promise<T> {
+  for (const until = Date.now() + patienceMs; ; await delay(10)) {
+    try {
+      return run();
+    } catch (error) {
+      if (!busy.has(codeOf(error)) || Date.now() > until) throw error;
+    }
+  }
+}
+
+/** Creates the lock with this process in it, in one step, so that it is never seen empty. False if there is one. */
+function claim(lock: string): boolean {
+  const own = `${lock}.${process.pid}`;
+  writeFileSync(own, String(process.pid));
+  try {
+    linkSync(own, lock);
+    return true;
+  } catch (error) {
+    if (codeOf(error) === 'EEXIST' || busy.has(codeOf(error))) return false;
+    throw error;
+  } finally {
+    rmSync(own, { force: true });
+  }
+}
+
+/** The process the lock names, or null when it cannot be read at this moment or is gone. */
+function holderOf(lock: string): number | null {
+  try {
+    return Number(readFileSync(lock, 'utf8'));
+  } catch (error) {
+    if (codeOf(error) === 'ENOENT' || busy.has(codeOf(error))) return null;
+    throw error;
+  }
+}
+
+/**
+ * Removes a lock whose process is gone. Only the holder of a second lock does so, and it looks again first, so that no
+ * two processes can remove each other's new lock.
+ */
+function breakStale(lock: string): void {
+  const breaking = `${lock}.break`;
+  if (!claim(breaking)) {
+    const other = holderOf(breaking);
+    if (other !== null && !isAlive(other)) rmSync(breaking, { force: true });
+    return;
+  }
+  try {
+    const holder = holderOf(lock);
+    if (holder !== null && !isAlive(holder)) rmSync(lock, { force: true });
+  } finally {
+    rmSync(breaking, { force: true });
+  }
+}
+
+async function locked<T>(folder: string, run: () => Promise<T>): Promise<T> {
+  const lock = join(folder, `${stateName}.lock`);
+  const until = Date.now() + patienceMs;
+  while (!claim(lock)) {
+    const holder = holderOf(lock);
+    if (holder !== null && !isAlive(holder)) breakStale(lock);
+    else if (Date.now() > until) {
+      throw new Refusal(
+        `The state is locked by process ${holder}. Run the command again once it ends, or delete ${lock} if it is no command of this script.`,
+      );
+    }
+    await delay(5 + Math.random() * 20);
+  }
+  try {
+    return await run();
+  } finally {
+    await patiently(() => rmSync(lock, { force: true }));
+  }
+}
+
+/** Replaces the file as a whole. */
+async function writeState(folder: string, state: State): Promise<void> {
+  const file = join(folder, stateName);
+  const next = `${file}.${process.pid}.tmp`;
+  writeFileSync(next, `${JSON.stringify(state, null, 2)}\n`);
+  await patiently(() => renameSync(next, file));
+}
+
+export const createState = (folder: string, state: State) => writeState(folder, state);
+
+/**
+ * Reads the state, lets `change` alter it, and writes it, with no other command in between. Nothing is written when
+ * `change` throws. It is to be short: a check or a clone never runs in it.
+ */
+export function updateState<T>(folder: string, change: (state: State) => T): Promise<T> {
+  return locked(folder, async () => {
+    const text = await patiently(() => readFileSync(join(folder, stateName), 'utf8'));
+    const state = JSON.parse(text) as State;
+    const result = change(state);
+    await writeState(folder, state);
+    return result;
+  });
+}

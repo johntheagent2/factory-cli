@@ -1,0 +1,58 @@
+import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
+import { init, prove, recordRepo } from './commands.ts';
+import { Refusal } from './refusal.ts';
+
+interface Command {
+  usage: string;
+  options: ParseArgsOptionsConfig;
+  /** Returns the exit code. */
+  run: (args: string[], flags: Record<string, string | boolean | undefined>) => number | Promise<number>;
+}
+
+const commands: Record<string, Command> = {
+  init: {
+    usage: 'init <name> <repo>... [--in <folder>]',
+    options: { in: { type: 'string' } },
+    run: init,
+  },
+  repo: {
+    usage:
+      'repo <name> (--change | --read-only) (--git-network | --no-git-network) [--install=<command>] [--typecheck=<command>] [--test=<command>]',
+    options: {
+      change: { type: 'boolean' },
+      'read-only': { type: 'boolean' },
+      'git-network': { type: 'boolean' },
+      'no-git-network': { type: 'boolean' },
+      install: { type: 'string' },
+      typecheck: { type: 'string' },
+      test: { type: 'string' },
+    },
+    run: recordRepo,
+  },
+  prove: { usage: 'prove', options: {}, run: prove },
+};
+
+const usage = () =>
+  `Usage: node factory.ts <command> ...\n${Object.values(commands)
+    .map((command) => `  ${command.usage}`)
+    .join('\n')}`;
+
+async function main([name, ...rest]: string[]): Promise<number> {
+  const command = Object.hasOwn(commands, name ?? '') ? commands[name] : undefined;
+  if (!command) throw new Refusal(`${name ? `There is no command "${name}".` : 'No command was given.'}\n${usage()}`);
+  let parsed;
+  try {
+    parsed = parseArgs({ args: rest, options: command.options, allowPositionals: true });
+  } catch (error) {
+    throw new Refusal(`${(error as Error).message}\nUsage: ${command.usage}`);
+  }
+  return command.run(parsed.positionals, parsed.values as Record<string, string | boolean | undefined>);
+}
+
+try {
+  process.exitCode = await main(process.argv.slice(2));
+} catch (error) {
+  // Anything but a refusal is a fault, which is shown whole.
+  console.error(error instanceof Refusal ? `Refused: ${error.message}` : error);
+  process.exitCode = 1;
+}
