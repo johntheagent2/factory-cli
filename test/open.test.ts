@@ -28,8 +28,10 @@ describe('init', () => {
 
     expect(settings.permissions.ask.sort()).toEqual(
       [
+        'Bash(*factory.ts*answer*)',
         'Bash(*factory.ts*approve*)',
         'Bash(*factory.ts*confirm-repo*)',
+        'PowerShell(*factory.ts*answer*)',
         'PowerShell(*factory.ts*approve*)',
         'PowerShell(*factory.ts*confirm-repo*)',
       ].sort(),

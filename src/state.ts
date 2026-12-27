@@ -71,7 +71,8 @@ export interface Running {
 
 /** A command of the script doing something for a Ticket that another must not do at the same time. */
 export interface Job {
-  kind: 'open' | 'checks' | 'send' | 'merge' | 'close';
+  /** "resume" sends an Implementer the answers to the Blockers that stopped it. */
+  kind: 'open' | 'checks' | 'send' | 'resume' | 'merge' | 'close';
   pid: number;
   /** While the checks run: the command of the repo that runs now. It outlives the script when that is ended. */
   command?: Running;
@@ -111,6 +112,35 @@ export interface Ticket {
   checked: { base: string; commit: string } | null;
   /** Which commit goes on top of which, recorded before the merge. */
   merge: { onto: string; commit: string } | null;
+  /** The numbers of the Blockers that stopped or held it, whose answers its Implementer has not been told. */
+  untold: number[];
+  /** Set while its tab is still to be interrupted, with the process that is doing that, if one is. */
+  interrupt: { pid: number | null } | null;
+}
+
+/** A Ticket that a Blocker affects, and whether it declares a name in question or depends on a Ticket that does. */
+export interface AffectedTicket {
+  ticket: string;
+  why: 'declared' | 'dependent';
+}
+
+/** A problem that an agent may not settle alone. Its number is its place in the list, from 1. */
+export interface Blocker {
+  number: number;
+  /** The Ticket that raised it. */
+  ticket: string;
+  problem: string;
+  evidence: string;
+  /** Names of Contracts and stories. */
+  inQuestion: string[];
+  options: { title: string; text: string }[];
+  recommendation: { option: string; why: string };
+  affected: AffectedTicket[];
+  /** Set on the one that the script raises after the last fix attempt, whose answer gives the attempts anew. */
+  renewsAttempts: boolean;
+  raisedAt: string;
+  /** How it was settled, which leaves it open while null. An Amendment will be a second way. */
+  settled: { how: 'answer'; answer: string; at: string } | null;
 }
 
 export interface State {
@@ -120,6 +150,7 @@ export interface State {
   /** The terminal of the Orchestrator, which last ran "build" or "next". */
   orchestrator: string | null;
   tickets: Ticket[];
+  blockers: Blocker[];
   feature: string;
   repos: Repo[];
   /** The process that is running the commands of the repos, while one is. */

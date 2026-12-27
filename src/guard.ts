@@ -11,7 +11,8 @@ import { homedir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { plugin, reportsOf, worktreeOf } from './places.ts';
 import { parse, type Command, type Word } from './shell.ts';
-import { stateName } from './state.ts';
+import { concerns, unsettled } from './blockers.ts';
+import { stateName, type State } from './state.ts';
 
 /** The commands of the script, and those of them that are decisions of the user, from its table. */
 export interface Commands {
@@ -26,7 +27,8 @@ interface Session {
   role: Role;
   /** The Feature folder. */
   folder: string;
-  /** Empty for the Orchestrator. */
+  /** Empty for the Orchestrator, as are the two below. */
+  ticket: string;
   worktree: string;
   reports: string;
   commands: Commands;
@@ -56,6 +58,7 @@ export async function guard(
     const session: Session = {
       role: known,
       folder,
+      ticket: ticket ?? '',
       worktree: ticket ? worktreeOf(folder, ticket) : '',
       reports: ticket ? reportsOf(folder, ticket) : '',
       commands,
@@ -82,6 +85,11 @@ function judge(session: Session, call: { tool_name?: unknown; tool_input?: unkno
     return value;
   };
 
+  if (session.ticket && !lookers.has(tool)) {
+    const halted = haltedDenial(session, tool);
+    if (halted) return halted;
+  }
+
   if (tool === 'Bash' || tool === 'PowerShell') {
     return shell(session, text(input.command, 'command'), cwd, tool === 'PowerShell');
   }
@@ -100,6 +108,36 @@ function judge(session: Session, call: { tool_name?: unknown; tool_input?: unkno
     return deny('Do not start work outside this session. The guard does not reach it.', 'Do it here.');
   }
   return null;
+}
+
+/* A Ticket that waits for a Blocker */
+
+/** The tools that only read, which a Paused or Stopped Ticket keeps. */
+const lookers = new Set(['Read', 'Glob', 'Grep']);
+
+/** How long a state file that cannot be read is tried again, as others replace it while it is read. */
+const patienceMs = 2000;
+
+function stateOf(folder: string): Pick<State, 'tickets' | 'blockers'> {
+  for (const until = Date.now() + patienceMs; ; ) {
+    try {
+      return JSON.parse(readFileSync(join(folder, stateName), 'utf8')) as State;
+    } catch (error) {
+      if (Date.now() > until) throw new Error(`the state file cannot be read: ${(error as Error).message}`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+}
+
+function haltedDenial({ folder, ticket }: Session, tool: string): Denial | null {
+  const { tickets, blockers } = stateOf(folder);
+  const state = tickets.find((each) => each.name === ticket)?.state;
+  if (state !== 'paused' && state !== 'stopped') return null;
+  const numbers = blockers.filter((each) => unsettled(each) && concerns(each, ticket)).map((each) => each.number);
+  return deny(
+    `Do not use ${tool}. Your Ticket is ${state === 'paused' ? 'Paused' : 'Stopped'} until Blocker ${numbers.join(' and ')} is answered, and only Read, Glob and Grep run meanwhile.`,
+    'End your turn. You are told when your Ticket goes on. Your files stay as they are.',
+  );
 }
 
 /* Places */
@@ -405,8 +443,8 @@ function scriptCommand({ words, name }: Simple, { names }: Commands): string | n
 
 function scriptDenial({ role, commands }: Session, command: string): Denial | null {
   if (role === 'orchestrator') {
-    return command === 'report-done'
-      ? deny('Do not run "report-done". It is the Implementer\'s report.', 'Wait for it, then run "next".')
+    return command === 'report-done' || command === 'raise-blocker'
+      ? deny(`Do not run "${command}". It is the Implementer's.`, 'Wait for it, then run "next".')
       : null;
   }
   const own = role === 'reviewer' ? 'Report with your report command, and "status" shows the Build.' : 'Report with "report-done", and "status" shows the Build.';
