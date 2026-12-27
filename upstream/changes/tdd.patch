@@ -1,5 +1,5 @@
 diff --git a/SKILL.md b/SKILL.md
-index 2b63efb..4725125 100644
+index 2b63efb..286dcea 100644
 --- a/SKILL.md
 +++ b/SKILL.md
 @@ -23,7 +23,7 @@ A **seam** is the public boundary you test at: the interface where you observe b
@@ -7,7 +7,7 @@ index 2b63efb..4725125 100644
  Ask: "What's the public interface, and which seams should we test?" Give each proposed seam a one-line note on what it catches and what it misses.
  
 -When the shape of that interface is itself in question (how deep the module is, where the seam belongs, what the interface should expose), call the Skill tool with "codebase-design" for the vocabulary. It is the shared source of the module, interface, depth, seam, adapter, leverage and locality terms, and it is a reference to consult, not a session to run.
-+When the shape of that interface is itself in question (how deep the module is, where the seam belongs, what the interface should expose), settle it before you write the test: prefer a small interface that hides much behind it.
++When the shape of that interface is itself in question (how deep the module is, where the seam belongs, what the interface should expose), call the Skill tool with "factory:codebase-design" for the vocabulary. It is the shared source of the module, interface, depth, seam, adapter, leverage and locality terms, and it is a reference to consult, not a session to run.
  
  ## Anti-patterns
  

@@ -48,7 +48,7 @@ function writeSettings(folder: string, decisions: string[]): void {
 }
 
 function writeDocuments(folder: string, repos: Repo[]): void {
-  const ignored = [...repos.map(({ name }) => `/${name}/`), '/worktrees/', '/reports/', '/sessions/', `/${stateName}*`];
+  const ignored = [...repos.map(({ name }) => `/${name}/`), '/worktrees/', '/reports/', '/sessions/', '/.archify/', `/${stateName}*`];
   writeFileSync(join(folder, '.gitignore'), ignored.map((line) => `${line}\n`).join(''));
   mkdirSync(join(folder, 'docs/agents'), { recursive: true });
   mkdirSync(join(folder, 'docs/issues'));
