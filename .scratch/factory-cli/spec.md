@@ -284,6 +284,7 @@ At most three Tickets are under way at once, which also limits the Reviewers. A 
 - For a Reviewer: edits outside the Ticket's report folder, and commands that change files or branches.
 - A refusal says what is refused, why, and what to do instead.
 - A call the guard cannot read is refused. The hook is set to block when it fails or times out.
+- A second hook runs when a session in a tab ends its turn. If its Ticket still waits for it, the script tells the Orchestrator, because Herdr reports prompts, errors and exits but not that. It never keeps a session from stopping.
 - These are guardrails against mistakes. A script or an indirect command can get past them.
 
 ### Skills

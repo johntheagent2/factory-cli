@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import { builder, built, checksOf, deslopper } from './builds.ts';
-import { commit, factory, git, startFactoryWith, stateFile, stateOf, write, type Herdr } from './support.ts';
+import { commit, factory, factoryFed, factoryWith, git, startFactoryWith, stateFile, stateOf, write, type Herdr } from './support.ts';
 
 const plugin = resolve(import.meta.dirname, '..');
 const integration = 'factory/greeting/integration';
@@ -301,5 +301,127 @@ describe('deslop-done', () => {
 
     expect((await factory(folder, 'deslop-done')).stderr).toContain('Run "deslop-done" in the worktree');
     expect(readFileSync(stateFile(folder), 'utf8')).not.toContain('"kept"');
+  });
+});
+
+describe('a Blocker that stops a Ticket with deslop', () => {
+  const other = '02-b';
+
+  /** The Ticket has reported, and "02-b", which shares a Contract with it, is at work and can raise a Blocker. */
+  async function shared() {
+    const uses = { Uses: 'Greeting' };
+    const setup = await built({ [name]: uses, [other]: uses }, { contracts: ['Greeting'] });
+    await setup.run('next');
+    const implementer = builder(setup.folder, name, setup.fake);
+    implementer.commit('hello.txt', 'hello\n');
+    await implementer.report();
+    const raise = () => builder(setup.folder, other, setup.fake).raise({ inQuestion: ['Greeting'] });
+    return { ...setup, implementer, raise, deslop: deslopper(setup.folder, name, setup.fake) };
+  }
+
+  /** The same with the deslop at work, in terminal "t103". */
+  async function atWork() {
+    const setup = await shared();
+    await setup.run('next');
+    halfway(setup.deslop);
+    return setup;
+  }
+
+  const interrupted = (fake: Herdr) => fake.calls().filter((call) => call[1] === 'interrupt').map((call) => call[2]);
+  const told = (fake: Herdr) => sent(fake).filter((line) => line.includes('go on'));
+  const tabNames = (fake: Herdr) => fake.tabs().map((each) => each.name);
+
+  it('interrupts and closes the tab of its deslop, puts the worktree back, and deslops again after the answer', async () => {
+    const { folder, fake, run, raise, deslop, implementer } = await atWork();
+    const before = ticketOf(folder).deslop.before;
+
+    await raise();
+
+    expect(ticketOf(folder)).toMatchObject({ state: 'stopped', step: 'deslop', deslop: null, interrupt: null });
+    expect(interrupted(fake)).toEqual(['t101', 't103']);
+    expect(tabNames(fake)).not.toContain(`${name} deslop`);
+    expect(git(implementer.worktree, 'rev-parse', 'HEAD')).toBe(before);
+    expect(git(implementer.worktree, 'status', '--porcelain')).toBe('');
+    expect((await deslop.tryDone()).stderr).toContain('No deslop of');
+    const call = { tool_name: 'Edit', tool_input: { file_path: 'hello.txt' }, cwd: implementer.worktree };
+    const guarded = await factoryFed(JSON.stringify(call), folder, 'guard', 'deslop', name, '--in', folder);
+    expect(guarded).toMatchObject({ code: 2, stderr: expect.stringContaining('Stopped') });
+    const lines = fake.calls().length;
+    await factoryWith(fake.env, folder, 'turn-ended', 'deslop', name, '--in', folder);
+    expect(fake.calls()).toHaveLength(lines);
+
+    await run('answer', '1', 'Keep it casual.');
+    await run('next');
+    expect(told(fake)).toHaveLength(1);
+    await implementer.report();
+    await run('next');
+    expect(ticketOf(folder)).toMatchObject({ step: 'deslop', deslop: { outcome: null } });
+    expect(tabNames(fake)).toContain(`${name} deslop`);
+  });
+
+  it('tells the Implementer nothing before the tab of its deslop is closed and the worktree put back', async () => {
+    const { folder, fake, run, raise, deslop, implementer } = await atWork();
+    fake.answer('herdr-app do tab.close', { code: 1, output: 'no window' });
+
+    await raise();
+
+    expect(interrupted(fake)).toContain('t103');
+    expect(existsSync(join(implementer.worktree, 'untracked.txt'))).toBe(true);
+    expect((await deslop.tryDone()).stderr).toContain('No deslop of');
+    await run('answer', '1', 'Keep it casual.');
+    const output = await run('next');
+    expect(output).toContain('could not be closed');
+    expect(output).toContain('waits for: "next", to close the tab of its deslop');
+    expect(told(fake)).toEqual([]);
+    expect(existsSync(join(implementer.worktree, 'untracked.txt'))).toBe(true);
+
+    fake.answer('herdr-app do tab.close', undefined);
+    await run('next');
+
+    expect(told(fake)).toHaveLength(1);
+    expect(git(implementer.worktree, 'status', '--porcelain')).toBe('');
+    expect(existsSync(join(implementer.worktree, 'half.txt'))).toBe(false);
+  });
+
+  it('cuts short a deslop whose tab was being opened', async () => {
+    const { folder, fake, raise } = await shared();
+    fake.answer('hc run', { stall: 4000 });
+    const running = factoryWith(fake.env, folder, 'next');
+    while (fake.terminals().length < 3) await delay(50);
+
+    await raise();
+    await running;
+
+    expect(ticketOf(folder)).toMatchObject({ state: 'stopped', deslop: null, job: null });
+    expect(tabNames(fake)).not.toContain(`${name} deslop`);
+  });
+
+  it.each(['checks', 'merge'])('deslops again after the answer when it was stopped at %s, and keeps what was kept', async (step) => {
+    const { folder, fake, run, raise, deslop, implementer } = await shared();
+    await run('next');
+    deslop.commit('tidy.txt', 'tidy\n');
+    await deslop.done();
+    const spec = readFileSync(join(folder, 'docs/spec.md'), 'utf8');
+    if (step === 'checks') {
+      write(folder, `../hold-${name}`, '');
+      const running = factoryWith(fake.env, folder, 'next');
+      while (checksOf(folder).length === 0) await delay(50);
+      await raise();
+      await running;
+    } else {
+      // With a changed Spec nothing merges.
+      write(folder, 'docs/spec.md', `${spec}\nMore.\n`);
+      await run('next');
+      await raise();
+      write(folder, 'docs/spec.md', spec);
+    }
+    expect(ticketOf(folder)).toMatchObject({ state: 'stopped', step });
+
+    await run('answer', '1', 'Keep it casual.');
+    await run('next');
+    expect(ticketOf(folder)).toMatchObject({ state: 'running', step: 'build', deslop: null });
+    await implementer.report();
+    expect(ticketOf(folder).step).toBe('deslop');
+    expect(existsSync(join(implementer.worktree, 'tidy.txt'))).toBe(true);
   });
 });

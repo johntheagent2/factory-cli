@@ -182,12 +182,21 @@ export const deslopMinutes = 20;
 
 /**
  * Puts the worktree back and forgets what deslop did, for whatever cuts a deslop short. Its session must be at work no
- * more. Nothing happens to a Ticket that is at another Step.
+ * more. Nothing happens once its work was handed over or the worktree put back.
  */
 export function forgetDeslop(worktree: string, branch: string, ticket: Ticket): void {
-  if (ticket.step !== 'deslop' || !ticket.deslop) return;
+  if (!ticket.deslop?.unhanded) return;
   workspace.restore(worktree, branch, ticket.deslop.before);
   ticket.deslop = null;
+}
+
+/**
+ * Whether a deslop that has not handed over is to be cut short, as its Ticket was stopped, or has gone on since. Not
+ * while a command is still starting its session.
+ */
+export function deslopCutShort({ deslop, state, step, job }: Ticket, isAlive: (pid: number) => boolean): boolean {
+  if (!deslop?.unhanded || (job?.kind === 'open' && isAlive(job.pid))) return false;
+  return state !== 'running' || step !== 'deslop';
 }
 
 /** Whether the tab of a Ticket's deslop is to be closed, which is as soon as its deslop is not at work. */
@@ -227,8 +236,9 @@ export function settle(tickets: Ticket[]): void {
   }
 }
 
+/** "halt" interrupts a Stopped Ticket's tab and ends what is left of its checks. */
 export interface Due {
-  kind: Job['kind'];
+  kind: Job['kind'] | 'halt';
   ticket: Ticket;
 }
 
@@ -241,9 +251,12 @@ export const mergingIn = (tickets: Ticket[], repo: string, isAlive: (pid: number
  * `skipped` are left alone. While `frozen`, as the Baseline is not approved as it is, nothing starts or merges.
  */
 export function due(tickets: Ticket[], frozen: boolean, skipped: Set<string>, isAlive: (pid: number) => boolean): Due[] {
-  const free = (ticket: Ticket) => !skipped.has(ticket.name) && !(ticket.job && isAlive(ticket.job.pid));
+  const free = (ticket: Ticket) =>
+    !skipped.has(ticket.name) && !(ticket.job && isAlive(ticket.job.pid)) && !isToHalt(ticket, isAlive);
   const merging = new Set(tickets.filter((ticket) => mergingIn(tickets, ticket.repo, isAlive)).map((ticket) => ticket.repo));
-  const found: Due[] = [];
+  const found: Due[] = tickets
+    .filter((ticket) => !skipped.has(ticket.name) && isToHalt(ticket, isAlive))
+    .map((ticket): Due => ({ kind: 'halt', ticket }));
   for (const ticket of tickets.filter(free)) {
     if (ticket.state === 'merged') {
       const open = Object.values(ticket.sessions).some((session) => session.terminal && !session.closed);
@@ -251,6 +264,8 @@ export function due(tickets: Ticket[], frozen: boolean, skipped: Set<string>, is
     } else if (ticket.state !== 'running') continue;
     // A command that ended while it opened the tab left its mark.
     else if (ticket.job?.kind === 'open') found.push({ kind: 'open', ticket });
+    // It goes on after a Blocker, which its Implementer is to be told before anything else.
+    else if (ticket.untold.length > 0) found.push({ kind: 'resume', ticket });
     else if (deslopTabToClose(ticket) && !skipped.has(skipKeys.close(ticket))) found.push({ kind: 'close', ticket });
     else if (ticket.failure) {
       if (toSend(ticket)) found.push({ kind: 'send', ticket });
@@ -268,9 +283,23 @@ export function due(tickets: Ticket[], frozen: boolean, skipped: Set<string>, is
   if (!frozen) {
     const ready = inOrder(tickets).filter((ticket) => ticket.state === 'ready' && free(ticket));
     const places = Math.max(0, atOnce - placesTaken(tickets));
-    found.push(...ready.slice(0, places).map((ticket): Due => ({ kind: 'open', ticket })));
+    // One that had begun and has its session goes on in it.
+    found.push(
+      ...ready.slice(0, places).map((ticket): Due => ({ kind: ticket.sessions.implementer?.terminal ? 'resume' : 'open', ticket })),
+    );
   }
   return found;
+}
+
+/**
+ * Whether the Ticket's tab is still to be interrupted or its deslop to be cut short and no command is doing that, or a
+ * command that is gone left one of the repo's commands running for a Ticket that is not at work.
+ */
+function isToHalt(ticket: Ticket, isAlive: (pid: number) => boolean): boolean {
+  const { interrupt, job, state } = ticket;
+  if (interrupt) return !(interrupt.pid !== null && isAlive(interrupt.pid));
+  if (deslopCutShort(ticket, isAlive)) return true;
+  return state !== 'running' && Boolean(job?.command) && !isAlive(job!.pid);
 }
 
 /** The Tickets with each after those it depends on, and otherwise as they are. */

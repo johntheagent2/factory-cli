@@ -101,6 +101,9 @@ It does nothing while `skills/` or `upstream/` have uncommitted changes, when an
 | `report-done <file>` | The Implementer's, run in its worktree: hands over the report in its report folder |
 | `deslop-done` | The deslop's, run in its worktree: hands over its commits |
 | `turn-ended <role> <ticket> --in <folder>` | The `Stop` hook's of a session in a tab: tells the Orchestrator that its turn ended without handing over |
+| `raise-blocker <file>` | The Implementer's, run in its worktree: raises the Blocker described in a file of its report folder |
+| `blocker <number>` | Prints one Blocker in full |
+| `answer <number> "<the answer>"` | Your answer to a Blocker |
 | `guard <role> [<ticket>] --in <folder>` | The hook's: reads a tool call on its input and refuses what the role must not do |
 
 `confirm-repo` and `prove` can be run again at any time before the Build. Once it has started they are refused.
@@ -120,7 +123,7 @@ It does nothing while `skills/` or `upstream/` have uncommitted changes, when an
 
 `build` refuses without the three approvals, or while a repo's commands are not proven. It reads the Tickets from the approved commit.
 
-A Ticket is `waiting` for its dependencies, `ready`, `running` or `merged`. While running it has a Step:
+A Ticket is `waiting` for its dependencies, `ready`, `running`, `paused`, `stopped`, `held` (see [Blockers](#blockers)) or `merged`. While running, paused or stopped it has a Step:
 
 | Step | What happens |
 |---|---|
@@ -153,14 +156,27 @@ A Ticket is `waiting` for its dependencies, `ready`, `running` or `merged`. Whil
 - **Once the Implementer has committed on top of deslop's commits** they cannot be dropped, and a failure is the Implementer's. A fix of such a failure goes straight to the checks.
 - **A worktree with changes that are not committed** gets no deslop until the Implementer has dealt with them, as dropping deslop would remove them.
 - **`status` says what became of it**: kept, with its commits; changed nothing; or dropped, and why.
+- **A Blocker that stops a Ticket at deslop** interrupts the deslop's tab as well as the Implementer's, closes it, puts the worktree back to before deslop and forgets it, so that it runs again after the next report. While the tab cannot be closed, the Implementer is not told to go on, also after your answer. `deslop-done` is refused.
+- **A Ticket that goes on after a Blocker is deslopped again**, also when its deslop was done and the Ticket was stopped at checks or merge, as the Implementer changes its work after the answer. Commits that were kept stay in the branch.
 
 ## Fix attempts
 
 - **A Ticket has three**, over checks and conflicts together. The count is in the state, so a new Orchestrator goes on with it. Only a failure that was sent takes one: a check that was cut short, or that ran again because the integration branch moved, takes none unless it fails.
-- **The failure after the third is not sent.** The Ticket stays at checks and keeps its place, and `next` and `status` say that it waits for a judgement. So does a worktree that is not on the Ticket's branch, which is never sent. No command moves such a Ticket on yet.
+- **The failure after the third is not sent.** `next` raises a [Blocker](#blockers) in the name of the Ticket, with the failure as evidence. Your answer gives it three new attempts. A worktree that is not on the Ticket's branch is never sent, and raises a Blocker at once, whose answer gives none.
 - **The message** says that it is from the factory's script, which attempt it is, the command and the last 20 lines of its output (or the files in conflict and the branch to merge, or the files that are not committed), and where the kept output is: `reports/<ticket>/failure-<n>.txt`, with the last 4000 characters.
 - **A failure that cannot be sent is kept** and takes no attempt: Herdr refused, or the session has ended or is at a prompt. `next` says why, and a later `next` tries again. An ended session is not opened again yet.
 - A `next` that is ended while it sends, sends again. A `report-done` that arrives first counts as the answer to it.
+
+## Blockers
+
+An Implementer that finds a problem it may not settle writes a file with the sections `## Problem`, `## Evidence`, `## In question` (Contracts and stories such as `Story 12`, or `None`), `## Options` (two or three `###` headings, each with its text) and `## Recommendation` (the heading of one option, then why) and runs `raise-blocker`. It is refused, with all that is wrong, for a missing section or an unknown name, and when the Ticket is not at work. Uncommitted work is fine.
+
+- **Who is affected:** the Tickets that provide or use a name in question, and everything that depends on them or on the raiser, at any depth, also through merged Tickets.
+- **In one write** the raiser is `paused`, every affected Ticket that had begun is `stopped`, and every one not started is `held`. Then the tabs of the stopped ones are interrupted and their checks ended. A check that was ended moves nothing on and takes no fix attempt. A merge that has begun completes. What Herdr refuses is told and recorded, and a later `next` does it. A tab that asks whether to trust the folder is not interrupted until you have answered.
+- **Paused, stopped and held Tickets take no place.** The others carry on. Committed, uncommitted and untracked work stays as it is.
+- **The guard** refuses every tool of a paused or stopped Ticket's session but `Read`, `Glob` and `Grep`, saying which Blocker it waits for. It reads the state file for that, tries again for two seconds if it cannot, and then refuses the call.
+- **`status`** lists the open Blockers with their Ticket and who waits for them.
+- **`answer`** settles a Blocker and leaves the Spec, design and Tickets as they are. A Ticket under several Blockers waits for all of them. One that had begun waits for a free place, and `next` then tells its Implementer, in the session it has, each problem and answer. It goes on at build, also if it had reported, and its earlier report and checks no longer count. A Ticket that was held, or stopped before it had a session, finds the problems and answers in its first message ("Before you started, this was settled: ..."). `report-done` is refused until the answers are sent. A session that has ended is not opened again yet, and keeps the answer unsent.
 
 ## A check that is ended
 
@@ -186,10 +202,10 @@ What the command line and the settings cannot do, unlike the factory: the sessio
 | Role | Refused |
 |---|---|
 | Every role | `turn-ended`, a push in any form (`git push`, `send-pack`, `subtree push`, an alias for it), any `gh`, naming `GIT_ALLOW_PROTOCOL` in a command, and changing the state file or its lock, by an edit or a shell command. Reading it is fine |
-| Every role but the Orchestrator | The decisions (`approve`, `confirm-repo`), `init`, `open`, `build` and `next`, worktree tools and `RemoteTrigger` |
+| Every role but the Orchestrator | The decisions (`approve`, `confirm-repo`, `answer`), `init`, `open`, `build` and `next`, worktree tools and `RemoteTrigger`. While the Ticket is paused or stopped: every tool but `Read`, `Glob` and `Grep` |
 | Every role but `deslop` | `deslop-done` |
 | `deslop` | `report-done` |
-| `orchestrator` | `report-done`. Edits, writing commands and git commands that change something, in the clones, the worktrees, `sessions/` and `.claude/` of the Feature folder. `.claude/` holds its guard and your "ask" rules: it may read them, and you change them by hand |
+| `orchestrator` | `report-done` and `raise-blocker`. Edits, writing commands and git commands that change something, in the clones, the worktrees, `sessions/` and `.claude/` of the Feature folder. `.claude/` holds its guard and your "ask" rules: it may read them, and you change them by hand |
 | `implementer`, `deslop` | Edits outside the worktree and the Ticket's report folder. Shell commands that write and name a place outside them, `git` or `cd` elsewhere, and naming the rest of the Feature folder in anything but a command that reads |
 | `reviewer` | Edits outside the report folder. Redirections and writing programs that go elsewhere, `--write` and `--fix`, code that writes, git commands other than those that read, and script commands other than `status`, `show` and `report-…` |
 
@@ -202,7 +218,7 @@ The Orchestrator's decisions stay under the "ask" rule: the guard says nothing a
 
 ## Your decisions
 
-`approve` and `confirm-repo` are your decisions. `init` writes "ask" rules for them into `.claude/settings.json` of the Feature folder, for Bash and PowerShell, so that Claude Code asks you in every permission mode, also when the command is part of a longer line or its name is quoted. The rules hold in sessions started in the Feature folder, such as the tab `open` makes, and in no other.
+`approve`, `confirm-repo` and `answer` are your decisions. `init` writes "ask" rules for them into `.claude/settings.json` of the Feature folder, for Bash and PowerShell, so that Claude Code asks you in every permission mode, also when the command is part of a longer line or its name is quoted. The rules hold in sessions started in the Feature folder, such as the tab `open` makes, and in no other.
 
 ## Approvals
 

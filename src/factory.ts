@@ -52,6 +52,9 @@ const commands: Record<string, Command> = {
     options: { in: { type: 'string' } },
     run: async (args, flags) => (await import('./turns.ts')).turnEnded(args, flags),
   },
+  'raise-blocker': { usage: 'raise-blocker <file>', options: {}, run: async (args) => (await script()).raiseBlockerCommand(args) },
+  blocker: { usage: 'blocker <number>', options: {}, run: async (args) => (await script()).showBlocker(args) },
+  answer: { usage: 'answer <number> "<the answer>"', options: {}, decision: true, run: async (args) => (await script()).answer(args) },
   guard: {
     usage: 'guard <orchestrator|implementer|deslop|reviewer> [<ticket>] --in <folder>',
     options: { in: { type: 'string' } },

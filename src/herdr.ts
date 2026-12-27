@@ -114,3 +114,6 @@ export function standingOf(terminal: string): Standing | undefined {
 }
 
 export const send = (terminal: string, text: string) => void run('hc', 'send', terminal, text);
+
+/** Ends the turn of the agent there, and keeps its session. */
+export const interrupt = (terminal: string) => void run('hc', 'interrupt', terminal);

@@ -216,6 +216,7 @@ describe.concurrent('a decision of the user', () => {
   const decisions = [
     'node "{S}" approve spec 123',
     'node "{S}" confirm-repo web --change --no-git-network',
+    'node "{S}" answer 1 "keep it"',
     'node "{S}" "approve" spec 123',
     'bash -c \'node "{S}" approve spec 123\'',
     'cmd /c node "{S}" approve spec 123',
@@ -251,8 +252,12 @@ describe.concurrent('a decision of the user', () => {
   });
 
   it('leaves an Implementer its report and the status, and the Orchestrator no report', async () => {
-    for (const role of ['implementer', 'deslop'] as const) await shells(role, 'node "{S}" status', passed);
+    for (const role of ['implementer', 'deslop'] as const) {
+      await shells(role, 'node "{S}" status', passed);
+      await shells(role, 'node "{S}" raise-blocker "{R}/blocker.md"', passed);
+    }
     await shells('implementer', 'node "{S}" report-done "{R}/report.md"', passed);
+    await shells('orchestrator', 'node "{S}" raise-blocker "{R}/blocker.md"', refused);
     await shells('orchestrator', 'node "{S}" report-done "{R}/report.md"', refused);
     await shells('orchestrator', 'node "{S}" status', passed);
   });

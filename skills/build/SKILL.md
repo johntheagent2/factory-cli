@@ -22,7 +22,8 @@ Here only the script starts agents. This holds also when other instructions of t
 
 - Never start an Implementer or a review yourself, neither with the Agent tool nor with Herdr.
 - Never edit code, in a clone or a worktree, and never edit the state file `factory-state.json`.
-- Never merge, and never run `report-done`, which is the Implementer's, or `deslop-done`, which is deslop's. `next` also starts deslop and drops its work when that fails, which needs nothing from you.
+- Never merge, and never run `report-done` or `raise-blocker`, which are the Implementer's, or `deslop-done`, which is deslop's. `next` also starts deslop and drops its work when that fails, which needs nothing from you.
+- Never settle a Blocker yourself. Only the user decides.
 
 ## 1. Start
 
@@ -53,9 +54,33 @@ After each run, tell the user in a few lines what waits for them and in which ta
 
 - **A tab waits for the user**, such as for the question whether to trust the folder: name the tab. Never answer a session's prompt for them.
 - **A session finished without a report, failed or ended**: say so and name the tab, where they read what it needs.
-- **A failed check or a conflict** needs nothing from you: `next` sends it to the Implementer, at most three times for a Ticket. Say in a line which Ticket has which fix attempt.
-- **A Ticket that waits for a judgement** has used its three fix attempts, or its worktree is not on its branch. It stays where it is and keeps its place. Tell the user its name and tab, the command that failed and the end of its output, what the Implementer said in its tab, and what you think is wrong. No command moves such a Ticket on yet, so do not fix it yourself, and ask how they want to go on.
+- **A failed check or a conflict** needs nothing from you: `next` sends it to the Implementer, at most three times for a Ticket. Say in a line which Ticket has which fix attempt. After the third, or when a worktree left its branch, the script raises a Blocker.
+- **An open Blocker** is for the user to decide, as under 4.
 - **A failure that is not sent**: `next` says why, such as that Herdr refused, or that the session is at a prompt or has ended. Run `next` again once that is put right. An ended session cannot be opened again yet.
 - **A document that is not approved as it is**: nothing starts or merges. Show what differs, and let the user decide whether to approve it again or put it back.
+
+## 4. A Blocker
+
+A Blocker stops its Ticket and every Ticket it affects. The others carry on. When a line says one was raised, or `next` or `status` lists an open one, read it:
+
+```
+blocker <number>
+```
+
+Bring it to the user in this tab, in plain words:
+
+- the problem
+- the evidence
+- the options, each with what it means
+- the recommendation, and why
+- who is Paused, Stopped and Held by it, and what goes on meanwhile
+
+Ask which they choose, or what else they want. Never decide, and never answer before they have. Then run the command with their words, in single quotes so that the shell runs nothing in them:
+
+```
+answer <number> '<the answer>'
+```
+
+Claude Code asks them to confirm it and shows the words. Then run `next`, which tells each waiting Implementer the answer as places are free. An answer leaves the Spec, the design and the Tickets as they are. If the user wants to change one of those, say that no command does that yet, and leave the Blocker open.
 
 Done when the script says that every Ticket is merged.

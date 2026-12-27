@@ -38,19 +38,24 @@ interface Options {
   prove?: boolean;
   /** The repos of the Feature, all of which may change. "web" alone if not said. */
   repos?: string[];
+  /** Contracts of the design that exist already, so that any Ticket may use them. */
+  contracts?: string[];
 }
 
 /** A Feature with its repos, these Tickets, and everything approved and proven unless told otherwise. */
 export async function approvedFeature(tickets: Record<string, Record<string, string>>, options: Options = {}) {
   const names = options.repos ?? ['web'];
-  const repos = names.map((name) => repo(name, { 'check.js': check }));
+  const contracts = options.contracts ?? [];
+  const files = { 'check.js': check, 'contracts.txt': `${contracts.join('\n')}\n` };
+  const repos = names.map((name) => repo(name, files));
   const work = tempDir();
   await ok(work, 'init', 'greeting', ...repos.map((each) => each.checkout));
   const folder = join(work, 'greeting');
   for (const name of names) await ok(folder, 'confirm-repo', name, '--change', '--no-git-network', '--test=node check.js');
   if (options.prove !== false) await ok(folder, 'prove');
   write(folder, 'docs/spec.md', spec);
-  write(folder, 'docs/design.md', design());
+  const sections = contracts.map((name) => `### ${name}\n\nExists in: ${names[0]}, contracts.txt\n`);
+  write(folder, 'docs/design.md', design(sections.join('\n') || 'None'));
   for (const [name, lines] of Object.entries(tickets)) write(folder, `docs/issues/${name}.md`, ticket(lines));
   for (const document of options.approve ?? ['spec', 'design', 'breakdown']) await approve(folder, document);
   return { folder, work };
@@ -75,6 +80,12 @@ export function checksOf(folder: string): string[] {
   return existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
 }
 
+/** The file of a Blocker as an Implementer writes it. */
+export function blockerFile({ problem = 'The greeting cannot be formal.', inQuestion = [] as string[] } = {}) {
+  const names = inQuestion.map((name) => `- ${name}`).join('\n') || 'None';
+  return `## Problem\n\n${problem}\n\n## Evidence\n\nThe caller is a child.\n\n## In question\n\n${names}\n\n## Options\n\n### Keep it formal\n\nNo change.\n\n### Keep it casual\n\nSay "hi".\n\n## Recommendation\n\nKeep it casual, as it reads better.\n`;
+}
+
 /** Plays the Implementer of a Ticket. */
 export function builder(folder: string, name: string, fake: Herdr) {
   const worktree = join(folder, 'worktrees', name);
@@ -85,6 +96,16 @@ export function builder(folder: string, name: string, fake: Herdr) {
     commit(path: string, content: string) {
       write(worktree, path, content);
       commit(worktree, `Add ${path}`);
+    },
+    /** Writes the file of a Blocker and runs "raise-blocker" in the worktree, without failing on a refusal. */
+    async tryRaise(text = blockerFile(), file = join(reports, 'blocker.md')) {
+      write(reports, 'blocker.md', text);
+      return factoryWith({ ...fake.env, HC_TERMINAL_ID: 't101' }, worktree, 'raise-blocker', file);
+    },
+    async raise(given: Parameters<typeof blockerFile>[0] = {}) {
+      const { code, stdout, stderr } = await this.tryRaise(blockerFile(given));
+      if (code !== 0) throw new Error(`raise-blocker exited ${code}\n${stderr}`);
+      return stdout;
     },
     /** Writes the report and runs "report-done" in the worktree, without failing on a refusal. */
     async tryReport(text: string, file = join(reports, 'report.md')) {

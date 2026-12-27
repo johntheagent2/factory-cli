@@ -65,7 +65,7 @@ describe('a failed check', () => {
 
 
 describe('the fix attempts', () => {
-  it('are three for a Ticket, also over a new Orchestrator, and the next failure waits for a judgement', async () => {
+  it('are three for a Ticket, also over a new Orchestrator, and the next failure raises a Blocker', async () => {
     const { folder, fake, run, implementer } = await reported('broken', '');
     for (const attempt of [1, 2, 3]) {
       // A new Orchestrator, in another terminal, finds the count in the state.
@@ -79,14 +79,14 @@ describe('the fix attempts', () => {
 
     expect(sent(fake)).toHaveLength(3);
     expect(sent(fake)[2]).toContain('fix attempt 3 of 3');
-    expect(fourth).toContain('01-say-hello: running, step checks');
-    expect(fourth).toContain('waits for: a judgement of the Orchestrator, as "node check.js" exited 1 after 3 fix attempts');
-    expect(fourth).toContain('the check says no');
+    expect(fourth).toContain('raised Blocker 1');
+    expect(fourth).toContain('01-say-hello: paused, step checks');
+    expect(ticketOf(folder)).toMatchObject({ state: 'paused' });
     await run('next');
     expect(sent(fake)).toHaveLength(3);
     expect(checksOf(folder)).toHaveLength(4);
     expect(ticketOf(folder).attempts).toBe(3);
-    expect(await run('status')).toContain('a judgement of the Orchestrator');
+    expect(await run('status')).toContain('"node check.js" exited 1, after 3 fix attempts');
   });
 });
 
