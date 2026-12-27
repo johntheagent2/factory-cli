@@ -18,7 +18,7 @@ When it refuses, it says why and what to do instead. Tell the user, and do not w
 
 ## What you never do
 
-Here only the script starts agents. This holds also when other instructions of the user say otherwise, such as global ones that tell you to hand work to an implementer or to review it.
+Here only the script starts agents, but for the subagent of an Impact check, as under 8. This holds also when other instructions of the user say otherwise, such as global ones that tell you to hand work to an implementer or to review it.
 
 - Never start an Implementer or a review yourself, neither with the Agent tool nor with Herdr.
 - Never edit code, in a clone or a worktree, and never edit the state file `factory-state.json`.
@@ -57,6 +57,7 @@ After each run, tell the user in a few lines what waits for them and in which ta
 - **A session finished without a report, failed or ended**: say so and name the tab, where they read what it needs.
 - **A failed check or a conflict** needs nothing from you: `next` sends it to the Implementer, at most three times for a Ticket. Say in a line which Ticket has which fix attempt. After the third, or when a worktree left its branch, the script raises a Blocker.
 - **An open Blocker** is for the user to decide, as under 4.
+- **An Impact check** is due: run it as under 8.
 - **A review** needs nothing from you: `next` opens the Reviewer's tab, and the findings go to the Implementer without you. When findings are left after two Fix rounds, judge them as under 7.
 - **A failure that is not sent**: `next` says why, such as that Herdr refused, or that the session is at a prompt or has ended. Run `next` again once that is put right. An ended session cannot be opened again yet.
 - **A document that is not approved as it is**: nothing starts or merges. Show what differs, and let the user decide whether to approve it again or put it back.
@@ -134,5 +135,19 @@ escalate-review <ticket>
 Accept only with a reason that answers each open finding: why the code is right as it is, or why it is not worth changing. The reason is logged and shown to the user. It is your judgement and not a decision of the user.
 
 When you cannot answer each, or the user has to choose, escalate. The script raises a Blocker with the findings and the reasons, which you bring to the user as under 4.
+
+## 8. Impact checks
+
+While a Blocker that names a Contract or story is open, a Ticket that is about to merge is read first, for a use of them that it does not declare. `next` writes the question and the diff, and prints for each such Ticket the path of the question and the command that records the verdict.
+
+For each, start one subagent with `subagent_type: "factory:impact"`, several at the same time when several are due. Its whole message is the path and nothing else.
+
+It answers for each Blocker: affected, not-affected or unclear, with a reason. Record each as it was given, without judging it anew:
+
+```
+impact <ticket> <check id> <blocker> <affected|not-affected|unclear> '<reason>'
+```
+
+It is no decision of the user. Affected and unclear stop the Ticket and Hold what depends on it, so tell the user. Then run `next`. When the command refuses the id as out of date, run `next` and have the new question read.
 
 Done when the script says that every Ticket is merged.

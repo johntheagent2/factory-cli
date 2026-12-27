@@ -163,6 +163,10 @@ export const filesAt = (folder: string, commit: string, roots: string[]) =>
 export const fileAt = (folder: string, commit: string, path: string): Buffer =>
   output(folder, ['cat-file', 'blob', `${commit}:${path}`]);
 
+/** What `to` holds that differs from `from`, byte for byte as git writes it. */
+export const diffBetween = (clonePath: string, from: string, to: string): Buffer =>
+  output(clonePath, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', from, to]);
+
 /** How the file differs from the commit, without the line endings that git changes. */
 export const changesFrom = (folder: string, commit: string, path: string) =>
   literal(folder, 'diff', '--no-color', '--no-ext-diff', '--ignore-cr-at-eol', commit, '--', path);

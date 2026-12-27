@@ -178,8 +178,11 @@ export interface Ticket {
   attempts: number;
   /** The reason of the failure the Implementer was sent, until its next report. */
   sentBack: string | null;
-  /** The commit whose checks passed, and the commit of the integration branch that is merged into it. */
-  checked: { base: string; commit: string } | null;
+  /**
+   * The commit whose checks passed, the commit of the integration branch that is merged into it, and the id of what the
+   * one holds beyond the other, by which an Impact check is told from that of other content.
+   */
+  checked: { base: string; commit: string; diff: string } | null;
   /** Which commit goes on top of which, recorded before the merge. */
   merge: { onto: string; commit: string } | null;
   /** The numbers of the Blockers that stopped or held it, whose answers its Implementer has not been told. */
@@ -190,11 +193,14 @@ export interface Ticket {
 
 /**
  * A Ticket that a Blocker affects: it declares a name in question or one the drafted Amendment changes, its own file is
- * changed by that draft, or it depends on such a Ticket.
+ * changed by that draft, the Impact check found it, or it depends on such a Ticket.
  */
 export interface AffectedTicket {
   ticket: string;
-  why: 'declared' | 'amended' | 'dependent';
+  why: 'declared' | 'amended' | 'impact' | 'dependent';
+  /** For one that the Impact check found: what it answered, and what in the diff shows it. */
+  verdict?: 'affected' | 'unclear';
+  reason?: string;
 }
 
 /** A problem that an agent may not settle alone. Its number is its place in the list, from 1. */
@@ -218,6 +224,8 @@ export interface Blocker {
   raisedAt: string;
   /** How it was settled, which leaves it open while null. An Amendment names the documents it changed. */
   settled: { how: 'answer' | 'amendment'; answer: string; at: string; changed?: string[] } | null;
+  /** The diffs that the Impact check found not affected by it, each by its Ticket and id. */
+  cleared?: { ticket: string; diff: string }[];
   /** The Amendment that is being drafted to settle it, in "drafts/blocker-<number>/". */
   draft?: Draft | null;
 }
