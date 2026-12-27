@@ -8,7 +8,7 @@ Until Blockers exist, a Ticket that has used its three attempts stops there and 
 
 **Blocked by:** 08 (Build several Tickets in order and in parallel)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] The Implementer gets the command that failed and the end of its output, or the files in conflict, in the session it already has
 - [ ] After its next report the checks run again
