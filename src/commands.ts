@@ -4,9 +4,10 @@ import { Refusal } from './refusal.ts';
 import { runChecks } from './checks.ts';
 import { createState, findFeatureFolder, isAlive, readState, log, stateName, updateState, type Commands, type DocumentKind, type Repo, type State, type Ticket } from './state.ts';
 import * as workspace from './workspace.ts';
-import { designProblems, readBreakdown, sectionOf } from './tickets.ts';
+import { designProblems, knownNames, readBlockerFile, readBreakdown, sectionOf } from './tickets.ts';
+import { applyBlockers, concerns, raiseBlocker, unsettled } from './blockers.ts';
 import { guardSettings, plugin, reportsOf, worktreeOf } from './sessions.ts';
-import { baselineProblems, commandsOf, listed, standingLine, ticketReport } from './next.ts';
+import { baselineProblems, commandsOf, halt, listed, standingLine, tellOrchestrator, ticketReport } from './next.ts';
 import * as herdr from './herdr.ts';
 import {
   approvedFiles,
@@ -131,7 +132,7 @@ export async function init([name, ...given]: string[], flags: Flags, decisions: 
     writeDocuments(folder, repos);
     writeSettings(folder, decisions);
     workspace.commitAll(folder, `Set up the Feature ${name}`);
-    const state: State = { feature: name, repos, approvals: {}, proving: null, build: null, orchestrator: null, tickets: [], log: [] };
+    const state: State = { feature: name, repos, approvals: {}, proving: null, build: null, orchestrator: null, tickets: [], blockers: [], log: [] };
     log(state, `init: ${repos.map((repo) => repo.name).join(', ')}`);
     await createState(folder, state);
   } catch (error) {
@@ -443,6 +444,8 @@ function ticketsOf(folder: string, state: State): Ticket[] {
     sentBack: null,
     checked: null,
     merge: null,
+    untold: [],
+    interrupt: null,
   }));
 }
 
@@ -465,12 +468,12 @@ export async function build(given: string[]): Promise<number> {
   return 0;
 }
 
-/** The Ticket whose worktree this folder is in. */
-function ticketIn(folder: string, from: string): string {
+/** The Ticket whose worktree this folder is in, for a command that its Implementer runs there. */
+function ticketIn(folder: string, from: string, command: string): string {
   const path = relative(join(realpathSync.native(folder), 'worktrees'), realpathSync.native(from));
   const [name] = path.split(sep);
   if (!name || name === '..' || isAbsolute(path)) {
-    throw new Refusal('Run "report-done" in the worktree of your Ticket.');
+    throw new Refusal(`Run "${command}" in the worktree of your Ticket.`);
   }
   return name;
 }
@@ -478,9 +481,8 @@ function ticketIn(folder: string, from: string): string {
 export async function reportDone([file, ...rest]: string[]): Promise<number> {
   if (!file || rest.length > 0) throw new Refusal('Give the file that holds your report.\nUsage: report-done <file>');
   const folder = findFeatureFolder(process.cwd());
-  const name = ticketIn(folder, process.cwd());
+  const name = ticketIn(folder, process.cwd(), 'report-done');
   const worktree = worktreeOf(folder, name);
-  const reports = reportsOf(folder, name);
   const path = resolve(file);
 
   const orchestrator = await updateState(folder, (state) => {
@@ -490,10 +492,12 @@ export async function reportDone([file, ...rest]: string[]): Promise<number> {
       const step = ticket.step ? `, at step ${ticket.step}` : '';
       throw new Refusal(`No report is expected: ${name} is ${ticket.state}${step}. End your turn.`);
     }
-    const within = existsSync(path) && statSync(path).isFile() ? relative(realpathSync.native(reports), realpathSync.native(path)) : null;
-    if (within === null || within.startsWith('..') || isAbsolute(within)) {
-      throw new Refusal(`${path} is no file of your report folder. Write the report in ${reports} and give its path.`);
+    if (ticket.untold.length > 0) {
+      throw new Refusal(
+        `The answer to Blocker ${ticket.untold.join(' and ')} is not recorded as sent to you. End your turn: it is sent to you, and you report after you have held your work against it.`,
+      );
     }
+    checkReportFile(folder, name, path, 'the report');
     const choices = sectionOf(readFileSync(path, 'utf8'), 'Choices made alone')?.join('\n').trim();
     if (!choices) {
       throw new Refusal('The report needs a section "## Choices made alone". Write "None" in it if there is nothing to list.');
@@ -518,12 +522,120 @@ export async function reportDone([file, ...rest]: string[]): Promise<number> {
   });
 
   console.log(`${name}: your report is taken. The checks come next, which you need not wait for. End your turn.`);
-  if (orchestrator) {
+  tellOrchestrator(orchestrator, `${name}: its Implementer reported done. Run "next".`);
+  return 0;
+}
+
+/** Refuses a path that is no file in the report folder of the Ticket. */
+function checkReportFile(folder: string, name: string, path: string, what: string): void {
+  const reports = reportsOf(folder, name);
+  const within = existsSync(path) && statSync(path).isFile() ? relative(realpathSync.native(reports), realpathSync.native(path)) : null;
+  if (within === null || within.startsWith('..') || isAbsolute(within)) {
+    throw new Refusal(`${path} is no file of your report folder. Write ${what} in ${reports} and give its path.`);
+  }
+}
+
+/** The text of a document as it was approved. */
+const approvedText = (folder: string, state: State, kind: DocumentKind, path: string) =>
+  approvedFiles(folder, kind, state.approvals[kind]!.commit)
+    .find((file) => file.path === path)!
+    .content.toString('utf8');
+
+export async function raiseBlockerCommand([file, ...rest]: string[]): Promise<number> {
+  if (!file || rest.length > 0) throw new Refusal('Give the file that holds the Blocker.\nUsage: raise-blocker <file>');
+  const folder = findFeatureFolder(process.cwd());
+  const name = ticketIn(folder, process.cwd(), 'raise-blocker');
+  const path = resolve(file);
+
+  const { blocker, stopped, orchestrator } = await updateState(folder, (state) => {
+    const ticket = state.tickets.find((each) => each.name === name);
+    if (!ticket) throw new Refusal(`The Build has no Ticket "${name}".`);
+    if (ticket.state !== 'running' || ticket.step !== 'build') {
+      const step = ticket.step ? `, at step ${ticket.step}` : '';
+      throw new Refusal(`The Ticket is not at work: ${name} is ${ticket.state}${step}. End your turn.`);
+    }
+    checkReportFile(folder, name, path, 'the Blocker');
+    const known = knownNames(
+      approvedText(folder, state, 'spec', 'docs/spec.md'),
+      approvedText(folder, state, 'design', 'docs/design.md'),
+    );
+    const { read, problems } = readBlockerFile(readFileSync(path, 'utf8'), known);
+    if (problems.length > 0) throw new Refusal(`No Blocker is raised:\n${listed(problems)}`);
+    const blocker = raiseBlocker(state, { ...read, ticket: name, renewsAttempts: false });
+    // Those that this command is about to interrupt are its own, so that a "next" does not do it too.
+    const stopped = state.tickets.filter((each) => each.state === 'stopped' && concerns(blocker, each.name));
+    for (const each of stopped) each.interrupt &&= { pid: process.pid };
+    log(state, `${name}: raised Blocker ${blocker.number}`);
+    return { blocker, stopped: stopped.map((each) => each.name), orchestrator: state.orchestrator };
+  });
+
+  // The Tickets are Stopped by now, so that the guard refuses while their tabs are interrupted.
+  for (const each of stopped) {
     try {
-      herdr.send(orchestrator, `${name}: its Implementer reported done. Run "next".`);
+      await halt(folder, each);
     } catch (error) {
-      console.log(`The Orchestrator could not be told, and will see the report anyway. ${(error as Error).message}`);
+      await updateState(folder, (state) => {
+        const ticket = state.tickets.find((other) => other.name === each)!;
+        ticket.interrupt &&= { pid: null };
+        log(state, `${each}: could not be halted: ${(error as Error).message}`);
+      });
+      console.log(`${each}: could not be halted, and "next" does it. ${(error as Error).message}`);
     }
   }
+  tellOrchestrator(orchestrator, `${name}: its Implementer raised Blocker ${blocker.number}. Run "next".`);
+  console.log(
+    `${name}: Blocker ${blocker.number} is raised, and your Ticket is Paused. End your turn now. You are told the answer and go on then.`,
+  );
+  return 0;
+}
+
+export async function answer([number, given, ...rest]: string[]): Promise<number> {
+  const usage = 'answer <number> "<the answer>"';
+  const text = given?.trim();
+  if (!number || !text || rest.length > 0) throw new Refusal(`Give the number of a Blocker and the answer, in quotes.\nUsage: ${usage}`);
+  const folder = findFeatureFolder(process.cwd());
+  const settled = await updateState(folder, (state) => {
+    const blocker = blockerNumbered(state, number);
+    if (!unsettled(blocker)) throw new Refusal(`Blocker ${blocker.number} is already answered: ${blocker.settled!.answer}`);
+    blocker.settled = { how: 'answer', answer: text, at: new Date().toISOString() };
+    if (blocker.renewsAttempts) {
+      Object.assign(state.tickets.find((each) => each.name === blocker.ticket)!, { attempts: 0, sentBack: null });
+    }
+    applyBlockers(state);
+    settle(state.tickets);
+    log(state, `answer ${blocker.number}: ${text}`);
+    return blocker.number;
+  });
+  console.log(`Blocker ${settled} is answered. Run "next": it tells the Implementers who waited, as places are free.`);
+  return 0;
+}
+
+function blockerNumbered(state: State, number: string) {
+  const blocker = state.blockers.find((each) => String(each.number) === number);
+  if (blocker) return blocker;
+  const open = state.blockers.filter(unsettled).map((each) => each.number);
+  throw new Refusal(`There is no Blocker "${number}". ${open.length > 0 ? `Open are: ${open.join(', ')}.` : 'None is open.'}`);
+}
+
+export async function showBlocker([number, ...rest]: string[]): Promise<number> {
+  if (!number || rest.length > 0) throw new Refusal('Give the number of one Blocker.\nUsage: blocker <number>');
+  const state = await readState(findFeatureFolder(process.cwd()));
+  const blocker = blockerNumbered(state, number);
+  const affected = blocker.affected.map(({ ticket, why }) => {
+    const found = state.tickets.find((each) => each.name === ticket)!;
+    return `${ticket}: ${found.state}, as it ${why === 'declared' ? 'declares a name in question' : 'depends on an affected Ticket'}`;
+  });
+  console.log(
+    [
+      `Blocker ${blocker.number}, raised by ${blocker.ticket}: ${blocker.settled ? 'answered' : 'open'}`,
+      `## Problem\n${blocker.problem}`,
+      `## Evidence\n${blocker.evidence}`,
+      `## In question\n${blocker.inQuestion.join(', ') || 'None'}`,
+      `## Options\n${blocker.options.map(({ title, text }) => `### ${title}\n${text}`).join('\n')}`,
+      `## Recommendation\n${blocker.recommendation.option}: ${blocker.recommendation.why}`,
+      `## Affected Tickets\n${affected.join('\n') || 'None'}`,
+      ...(blocker.settled ? [`## Answer\n${blocker.settled.answer}`] : []),
+    ].join('\n\n'),
+  );
   return 0;
 }

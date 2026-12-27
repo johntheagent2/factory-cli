@@ -181,8 +181,9 @@ export function settle(tickets: Ticket[]): void {
   }
 }
 
+/** "halt" interrupts a Stopped Ticket's tab and ends what is left of its checks. */
 export interface Due {
-  kind: Job['kind'];
+  kind: Job['kind'] | 'halt';
   ticket: Ticket;
 }
 
@@ -195,9 +196,12 @@ export const mergingIn = (tickets: Ticket[], repo: string, isAlive: (pid: number
  * `skipped` are left alone. While `frozen`, as the Baseline is not approved as it is, nothing starts or merges.
  */
 export function due(tickets: Ticket[], frozen: boolean, skipped: Set<string>, isAlive: (pid: number) => boolean): Due[] {
-  const free = (ticket: Ticket) => !skipped.has(ticket.name) && !(ticket.job && isAlive(ticket.job.pid));
+  const free = (ticket: Ticket) =>
+    !skipped.has(ticket.name) && !(ticket.job && isAlive(ticket.job.pid)) && !isToHalt(ticket, isAlive);
   const merging = new Set(tickets.filter((ticket) => mergingIn(tickets, ticket.repo, isAlive)).map((ticket) => ticket.repo));
-  const found: Due[] = [];
+  const found: Due[] = tickets
+    .filter((ticket) => !skipped.has(ticket.name) && isToHalt(ticket, isAlive))
+    .map((ticket): Due => ({ kind: 'halt', ticket }));
   for (const ticket of tickets.filter(free)) {
     const session = ticket.sessions.implementer;
     if (ticket.state === 'merged') {
@@ -205,6 +209,8 @@ export function due(tickets: Ticket[], frozen: boolean, skipped: Set<string>, is
     } else if (ticket.state !== 'running') continue;
     // A command that ended while it opened the tab left its mark.
     else if (ticket.job?.kind === 'open') found.push({ kind: 'open', ticket });
+    // It goes on after a Blocker, which its Implementer is to be told before anything else.
+    else if (ticket.untold.length > 0) found.push({ kind: 'resume', ticket });
     else if (ticket.failure) {
       if (toSend(ticket)) found.push({ kind: 'send', ticket });
     }
@@ -217,9 +223,21 @@ export function due(tickets: Ticket[], frozen: boolean, skipped: Set<string>, is
   if (!frozen) {
     const ready = inOrder(tickets).filter((ticket) => ticket.state === 'ready' && free(ticket));
     const places = Math.max(0, atOnce - placesTaken(tickets));
-    found.push(...ready.slice(0, places).map((ticket): Due => ({ kind: 'open', ticket })));
+    // One that had begun and has its session goes on in it.
+    found.push(
+      ...ready.slice(0, places).map((ticket): Due => ({ kind: ticket.sessions.implementer?.terminal ? 'resume' : 'open', ticket })),
+    );
   }
   return found;
+}
+
+/**
+ * Whether the Ticket's tab is still to be interrupted and no command is doing that, or a command that is gone left one
+ * of the repo's commands running for a Ticket that is not at work.
+ */
+function isToHalt({ interrupt, job, state }: Ticket, isAlive: (pid: number) => boolean): boolean {
+  if (interrupt && !(interrupt.pid !== null && isAlive(interrupt.pid))) return true;
+  return state !== 'running' && Boolean(job?.command) && !isAlive(job!.pid);
 }
 
 /** The Tickets with each after those it depends on, and otherwise as they are. */

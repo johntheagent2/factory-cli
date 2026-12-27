@@ -46,6 +46,9 @@ const commands: Record<string, Command> = {
   'report-done': { usage: 'report-done <file>', options: {}, run: async (args) => (await script()).reportDone(args) },
   show: { usage: 'show <spec|design|breakdown>', options: {}, run: async (args) => (await script()).show(args) },
   approve: { usage: 'approve <spec|design|breakdown> <fingerprint>', options: {}, decision: true, run: async (args) => (await script()).approve(args) },
+  'raise-blocker': { usage: 'raise-blocker <file>', options: {}, run: async (args) => (await script()).raiseBlockerCommand(args) },
+  blocker: { usage: 'blocker <number>', options: {}, run: async (args) => (await script()).showBlocker(args) },
+  answer: { usage: 'answer <number> "<the answer>"', options: {}, decision: true, run: async (args) => (await script()).answer(args) },
   guard: {
     usage: 'guard <orchestrator|implementer|deslop|reviewer> [<ticket>] --in <folder>',
     options: { in: { type: 'string' } },

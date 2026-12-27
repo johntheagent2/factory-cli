@@ -183,6 +183,74 @@ function storiesOf(spec: string): Set<number> {
   return new Set(lines.flatMap((line) => /^(\d+)[.)]\s/.exec(line)?.slice(1).map(Number) ?? []));
 }
 
+/** The names that a Blocker may put in question: the design's Contracts and the Spec's stories. */
+export const knownNames = (spec: string, design: string) => ({
+  contracts: contractsOf(design).map((contract) => contract.name),
+  stories: [...storiesOf(spec)].map((number) => `Story ${number}`),
+});
+
+export interface BlockerFile {
+  problem: string;
+  evidence: string;
+  inQuestion: string[];
+  options: { title: string; text: string }[];
+  recommendation: { option: string; why: string };
+}
+
+/** Reads the file of a Blocker, and says all that is wrong with it. */
+export function readBlockerFile(markdown: string, known: ReturnType<typeof knownNames>) {
+  const problems: string[] = [];
+  const text = (heading: string) => sectionOf(markdown, heading)?.join('\n').trim() ?? '';
+  const needed = (heading: string) => {
+    const found = text(heading);
+    if (!found) problems.push(`It needs a section "## ${heading}" with its text.`);
+    return found;
+  };
+  const problem = needed('Problem');
+  const evidence = needed('Evidence');
+
+  const inQuestion: string[] = [];
+  const names = new Map([...known.contracts, ...known.stories].map((name) => [nameKey(name), name]));
+  const listed = needed('In question');
+  if (!/^(?:[-*+]\s+)?none\.?$/i.test(listed)) {
+    const given = listed.split(/\r?\n/).flatMap((line) => line.replace(/^\s*[-*+]\s+/, '').split(','));
+    for (const each of given.map((name) => name.replaceAll('`', '').trim()).filter(Boolean)) {
+      const name = names.get(nameKey(each).replace(/\s+/g, ' '));
+      if (name) inQuestion.push(name);
+      else {
+        problems.push(
+          `"## In question" names ${each}, which is not known. The Contracts are: ${known.contracts.join(', ') || 'none'}. The stories are: ${known.stories.join(', ') || 'none'}. Write "None" if it puts none in question.`,
+        );
+      }
+    }
+  }
+
+  const options = sections(sectionOf(markdown, 'Options') ?? [], 3).map(({ heading, lines }) => ({
+    title: heading,
+    text: lines.join('\n').trim(),
+  }));
+  if (options.length < 2 || options.length > 3 || options.some((option) => !option.title || !option.text)) {
+    problems.push('It needs a section "## Options" with two or three "### <option>" headings, each with its text.');
+  }
+  if (new Set(options.map((option) => nameKey(option.title))).size < options.length) {
+    problems.push('Give each option of "## Options" a heading of its own.');
+  }
+
+  // The first line starts with the heading of the option, and what follows says why.
+  const recommended = needed('Recommendation').replace(/^[\s#>*_`-]+/, '');
+  const chosen = [...options]
+    .sort((a, b) => b.title.length - a.title.length)
+    .find(({ title }) => recommended.toLowerCase().startsWith(title.toLowerCase()) && !/^\w/.test(recommended.slice(title.length)));
+  const why = chosen ? recommended.slice(chosen.title.length).replace(/^[\s.,:;*_`)—–-]+/, '') : '';
+  if (recommended && !why) {
+    problems.push(
+      `Start "## Recommendation" with the heading of one option (${options.map((option) => option.title).join(' | ')}), then say why.`,
+    );
+  }
+  const read: BlockerFile = { problem, evidence, inQuestion: [...new Set(inQuestion)], options, recommendation: { option: chosen?.title ?? '', why } };
+  return { read, problems };
+}
+
 export interface Breakdown {
   /** The Ticket files by their names without ".md". */
   tickets: { name: string; markdown: string }[];
