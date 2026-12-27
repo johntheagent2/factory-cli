@@ -1,0 +1,13 @@
+diff --git a/SKILL.md b/SKILL.md
+index 3f52599ae2a4347aee5a07432c2707518e691a7f..f7772d924750cd32bddcb1633045448de9b85fdb 100644
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -6,7 +6,7 @@ disable-model-invocation: true
+ 
+ This skill takes the current conversation context and codebase understanding and produces a spec. Do NOT interview the user; just synthesize what you already know.
+ 
+-The issue tracker and triage label vocabulary should have been provided to you. If not, tell the user to run `/setup-matt-pocock-skills`.
++The issue tracker should have been provided to you. If not, tell the user to run `/factory:init`, which makes a Feature folder that says where the Spec goes.
+ 
+ ## Process
+ 
