@@ -6,7 +6,7 @@
 
 **Blocked by:** 12 (Raise a Blocker, stop who is affected, answer and resume)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Pausing interrupts every tab and ends the checks. Nothing starts or merges until the Build is resumed. A merge that has begun completes
 - [ ] Resuming goes on from where each Ticket was. Paused, Stopped and Held Tickets are still so
