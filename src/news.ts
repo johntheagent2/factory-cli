@@ -4,15 +4,16 @@
  * line for each. Each is told once: the state keeps what was told while it holds. It types into no session.
  */
 import { setTimeout as delay } from 'node:timers/promises';
-import { needOf, type Need } from './attention.ts';
+import { needOf, needOfFinal, type Need } from './attention.ts';
 import * as herdr from './herdr.ts';
+import { finalKey, finalNews, finalsDone, finalsDue, readTipsFromFiles, tabNameOf, type FinalDue } from './final.ts';
 import { planFor } from './reopen.ts';
 import { impactsDue } from './impact.ts';
 import { deslopMinutes, type Due } from './lifecycle.ts';
 import { baselineProblems, dueNow, isStuck, nextKey } from './next.ts';
 import { Refusal } from './refusal.ts';
 import { tabName } from './sessions.ts';
-import { findFeatureFolder, isAlive, readState, updateState, type AgentRole, type State, type Ticket } from './state.ts';
+import { findFeatureFolder, isAlive, readState, updateState, type AgentRole, type Session, type State, type Ticket } from './state.ts';
 
 const lookEveryMs = 3000;
 
@@ -35,22 +36,28 @@ function toDo(role: AgentRole, { kind }: Need, resent: boolean): string {
   return bySelf || (kind === 'lost' && !resent) ? 'Run "next".' : 'Tell the user.';
 }
 
-function sessionNews(folder: string, state: State, ticket: Ticket, role: AgentRole, seen: Seen): void {
-  const session = ticket.sessions[role]!;
-  const { name } = ticket;
-  const about = `${name}: its session in the tab "${tabName(name, role)}"`;
+/** What may need somebody about a session, as `needs` finds it, which is returned. */
+function needNews(
+  folder: string,
+  state: State,
+  { name, tab, about }: { name: string; tab: string; about: string },
+  role: AgentRole,
+  session: Session,
+  needs: () => Need | null,
+  seen: Seen,
+): Need | null {
   let need: Need | null;
   try {
-    need = needOf(ticket, role);
+    need = needs();
   } catch {
     seen.unknown.push(session.terminal!);
-    return;
+    return null;
   }
   // A short silence is nothing, and while the Build is paused sessions are to be quiet.
   if (need?.kind === 'ended' && role !== 'deslop' && planFor(session)) {
     // It is nothing for the user. Nothing is opened while the Build is paused or a document is not approved.
     const quiet = state.nexts.some(isAlive) || Boolean(state.paused) || baselineProblems(folder, state).length > 0;
-    const line = `${name}: "next" has something to do, to open the session in the tab "${tabName(name, role)}" again. Run "next".`;
+    const line = `${name}: "next" has something to do, to open the session in the tab "${tab}" again. Run "next".`;
     seen.items.push({ key: `${session.terminal} ended`, line, quiet });
   } else if (need && !(need.kind === 'idle' && (!need.long || state.paused))) {
     const resent = Boolean(session.resent);
@@ -59,6 +66,15 @@ function sessionNews(folder: string, state: State, ticket: Ticket, role: AgentRo
       line: `${about} ${need.text}. ${toDo(role, need, resent)}`,
     });
   }
+  return need;
+}
+
+function sessionNews(folder: string, state: State, ticket: Ticket, role: AgentRole, seen: Seen): void {
+  const session = ticket.sessions[role]!;
+  const { name } = ticket;
+  const tab = tabName(name, role);
+  const about = `${name}: its session in the tab "${tab}"`;
+  const need = needNews(folder, state, { name, tab, about }, role, session, () => needOf(ticket, role), seen);
   const { deslop } = ticket;
   const atPrompt = need?.kind === 'prompt' || need?.kind === 'trust' || need?.kind === 'question';
   if (role !== 'deslop' || state.paused || atPrompt || ticket.state !== 'running' || ticket.step !== 'deslop' || deslop?.outcome !== null) return;
@@ -68,8 +84,8 @@ function sessionNews(folder: string, state: State, ticket: Ticket, role: AgentRo
 }
 
 /** Whether a session that the pause could not interrupt yet can be interrupted now. */
-const canBeInterrupted = (ticket: Ticket) =>
-  Object.values(ticket.sessions).some((session) => {
+const canBeInterrupted = (sessions: Session[]) =>
+  sessions.some((session) => {
     if (typeof session.pause !== 'object' || !session.terminal) return false;
     try {
       return herdr.standingOf(session.terminal)?.how === 'working';
@@ -92,6 +108,13 @@ const what: Partial<Record<Due['kind'], string>> = {
   putback: 'put its worktree back',
 };
 
+const finalWhat: Record<FinalDue['kind'], string> = {
+  open: 'start its final Reviewer',
+  ask: 'ask its final Reviewer to read again',
+  close: 'close its final review tab',
+  pause: 'interrupt its final Reviewer',
+};
+
 /** The Impact checks that wait, which "next" prints. */
 function impactNews(folder: string, state: State): Item[] {
   const due = impactsDue(state);
@@ -103,11 +126,16 @@ function impactNews(folder: string, state: State): Item[] {
 /** What "next" has to do while none runs, such as after a line that was lost. */
 function nextNews(folder: string, state: State): Item[] {
   if (state.nexts.some(isAlive)) return [];
-  const due = dueNow(folder, state).filter(({ kind, ticket }) => kind !== 'pause' || canBeInterrupted(ticket));
+  const due = dueNow(folder, state).filter(({ kind, ticket }) => kind !== 'pause' || canBeInterrupted(Object.values(ticket.sessions)));
   const items = due.map((each) => ({
     key: nextKey(each),
     line: `${each.ticket.name}: "next" has something to do, to ${what[each.kind] ?? each.kind}. Run "next".`,
   }));
+  for (const each of finalsDue(folder, state, baselineProblems(folder, state).length > 0, new Set())) {
+    const { session } = state.finals.find((entry) => entry.repo === each.repo) ?? {};
+    if (each.kind === 'pause' && !canBeInterrupted([session!])) continue;
+    items.push({ key: finalKey(each), line: `${each.repo}: "next" has something to do, to ${finalWhat[each.kind]}. Run "next".` });
+  }
   if (!state.paused) {
     for (const { name } of state.tickets.filter(isStuck)) {
       items.push({ key: `next blocker ${name}`, line: `${name}: "next" has something to do, to raise a Blocker. Run "next".` });
@@ -127,6 +155,12 @@ function look(folder: string, state: State): Seen {
   for (const ticket of state.tickets) {
     for (const role of Object.keys(ticket.sessions) as AgentRole[]) sessionNews(folder, state, ticket, role, seen);
   }
+  for (const entry of state.finals) {
+    const tab = tabNameOf(entry.repo);
+    const owner = { name: entry.repo, tab, about: `${entry.repo}: its final Reviewer in the tab "${tab}"` };
+    if (entry.session) needNews(folder, state, owner, 'reviewer', entry.session, () => needOfFinal(entry), seen);
+  }
+  if (allMerged(state)) seen.items.push(...finalNews(folder, state));
   seen.items.push(...impactNews(folder, state), ...nextNews(folder, state));
   return seen;
 }
@@ -147,6 +181,7 @@ export async function news(given: string[]): Promise<number> {
     if (!state.build) throw new Refusal('The Build has not started. Start it with "build".');
     state.newsPid = process.pid;
   });
+  readTipsFromFiles();
   for (;;) {
     const state = await readState(folder);
     if (state.newsPid !== process.pid) return 0;
@@ -165,7 +200,7 @@ export async function news(given: string[]): Promise<number> {
         console.log(fresh.map((item) => item.line).join('\n'));
         return 0;
       }
-    } else if (allMerged(state)) return 0;
+    } else if (finalsDone(folder, state)) return 0;
     await delay(lookEveryMs);
   }
 }

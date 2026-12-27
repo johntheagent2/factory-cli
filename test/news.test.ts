@@ -122,6 +122,19 @@ describe('news', () => {
     await deslopped(folder, fake, '01-a');
     await run('next');
     expect(await news(folder, fake)).toContain('Every Ticket is merged');
+    // It goes on after the last merge, as the final diff is still to come.
+    const later = waiting(folder, fake);
+    await delay(5000);
+    expect(later.ended()).toBe(false);
+    later.child.kill();
+    await later.exit;
+
+    await reviewer(folder, 'final_web', fake).review();
+    expect(await news(folder, fake)).toContain('web: it waits for the user. Run "show final web"');
+    await run('next');
+    const shown = /Fingerprint: (\w+)/.exec(await run('show', 'final', 'web'))![1]!;
+    await run('approve', 'final', 'web', shown);
+    expect(await news(folder, fake)).toContain('Every changed repo is approved. The landing is next.');
     // Told already, and there is nothing to wait for.
     expect(await news(folder, fake)).toBe('');
   });

@@ -3,7 +3,6 @@
  * for a use of what is in question that the Ticket does not declare. The Orchestrator starts it, and records here what it
  * answers.
  */
-import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { applyBlockers, concerns, reachFurther, unsettled } from './blockers.ts';
@@ -11,32 +10,9 @@ import { blockerNumbered } from './commands.ts';
 import { haltStopped } from './next.ts';
 import { plugin, reportsOf, worktreeOf } from './places.ts';
 import { Refusal } from './refusal.ts';
+import { ticketFileOf } from './sessions.ts';
 import { findFeatureFolder, log, updateState, type Blocker, type State, type Ticket } from './state.ts';
 import * as workspace from './workspace.ts';
-
-/**
- * Names the content of a diff, so that two are told apart by what they change: without the line numbers and object ids,
- * which change as the branch it is against moves. Of a binary file the ids are all there is to tell one content from
- * another, so they stay. Carried over from the factory.
- */
-export function diffIdOf(diff: string): string {
-  const normalized = diff
-    .split(/^(?=diff --git )/m)
-    .filter(Boolean)
-    .map((section) => {
-      const binary = /^(Binary files |GIT binary patch)/m.test(section);
-      return section
-        .split('\n')
-        .filter((line) => binary || !line.startsWith('index '))
-        .map((line) => (line.startsWith('@@ ') ? '@@' : line))
-        .join('\n');
-    });
-  return createHash('sha256').update(normalized.join(''), 'latin1').digest('hex');
-}
-
-/** The diff id of what `commit` holds beyond `base`, read byte for byte. */
-export const diffIdBetween = (clonePath: string, base: string, commit: string) =>
-  diffIdOf(workspace.diffBetween(clonePath, base, commit).toString('latin1'));
 
 const idOf = (ticket: Ticket) => ticket.checked!.diff.slice(0, 12);
 
@@ -80,7 +56,7 @@ function questionOf(folder: string, state: State, ticket: Ticket, blockers: Bloc
       `The work of the Ticket, to read around the diff: ${worktreeOf(folder, ticket.name)}`,
       `Spec: ${join(docs, 'spec.md')}`,
       `Design: ${join(docs, 'design.md')}`,
-      `Ticket: ${join(docs, 'issues', `${ticket.name}.md`)}`,
+      `Ticket: ${ticketFileOf(folder, ticket)}`,
     ].join('\n'),
     ...blockers.flatMap((blocker) => [
       `## Blocker ${blocker.number}, raised by ${blocker.ticket}`,

@@ -5,7 +5,8 @@
 import { randomUUID } from 'node:crypto';
 import * as herdr from './herdr.ts';
 import { toSend } from './lifecycle.ts';
-import { isAlive, log, readState, updateState, type AgentRole, type Session, type State, type Ticket } from './state.ts';
+import { finalNameOf, reportsOf } from './places.ts';
+import { isAlive, log, readState, updateState, type AgentRole, type Reopen, type Session, type State, type Ticket } from './state.ts';
 
 /**
  * Whoever runs "build" or "next" from a terminal is the Orchestrator from then on. A new one has heard nothing, so that
@@ -33,8 +34,7 @@ export function planFor({ resumed, anew, turned }: Session): 'resume' | 'anew' |
 }
 
 /** A hand-over shows that the session works, so that the count of its openings starts anew. */
-export function handedOver(ticket: Ticket, role: AgentRole): void {
-  const session = ticket.sessions[role];
+export function handedOver(session: Session | null | undefined): void {
   if (!session) return;
   delete session.resumed;
   delete session.anew;
@@ -57,40 +57,92 @@ function isWanted(ticket: Ticket, role: AgentRole): boolean {
   return step === 'build' || untold.length > 0 || Boolean(review?.send) || paused;
 }
 
+/** A session of a Ticket or of a final review, with who has it, and whether that waits for it. */
+interface Held {
+  /** The Ticket, or the name of the final review. */
+  name: string;
+  role: AgentRole;
+  session: Session;
+  wanted: boolean;
+}
+
+/**
+ * The sessions that may have to be opened again: those of Tickets and of final Reviewers that no command has in hand. A
+ * final Reviewer is wanted until its report is taken.
+ */
+function heldSessions({ tickets, finals }: State): Held[] {
+  const busy = (job: Ticket['job']) => Boolean(job && isAlive(job.pid));
+  const ofTickets = tickets
+    .filter((ticket) => !busy(ticket.job) && !ticket.interrupt)
+    .flatMap((ticket) =>
+      (Object.keys(ticket.sessions) as AgentRole[]).map((role) => ({
+        name: ticket.name,
+        role,
+        session: ticket.sessions[role]!,
+        wanted: isWanted(ticket, role),
+      })),
+    );
+  const ofFinals = finals.flatMap(({ repo, job, session, read }) =>
+    session && !busy(job) ? [{ name: finalNameOf(repo), role: 'reviewer' as const, session, wanted: !read }] : [],
+  );
+  return [...ofTickets, ...ofFinals];
+}
+
+const sameAs = (one: Held) => (other: Held) => other.name === one.name && other.role === one.role;
+
 /**
  * Marks each session that is wanted and has ended, so that "next" opens it again. One that Herdr cannot be asked about is
  * left for "status" to tell of.
  */
 export async function noteEnded(folder: string): Promise<void> {
-  const state = await readState(folder);
-  for (const ticket of state.tickets) {
-    if ((ticket.job && isAlive(ticket.job.pid)) || ticket.interrupt) continue;
-    for (const role of Object.keys(ticket.sessions) as AgentRole[]) {
-      const session = ticket.sessions[role]!;
-      const { terminal } = session;
-      if (!terminal || session.closed || !isWanted(ticket, role)) continue;
-      let seen: herdr.Standing | undefined;
-      try {
-        seen = herdr.standingOf(terminal);
-      } catch {
-        continue;
-      }
-      if (!seen) continue;
-      // Herdr may not know the turns of one that has ended, so they are noted while it can say them.
-      const turned = seen.turn > 0 && !session.turned && Boolean(session.resumed || session.anew);
-      if (seen.how !== 'ended' && !turned) continue;
-      await updateState(folder, (now) => {
-        const current = now.tickets.find((each) => each.name === ticket.name)!;
-        const held = current.sessions[role];
-        if (now.paused || held?.terminal !== terminal) return;
-        if (turned) held.turned = true;
-        const how = seen.how === 'ended' ? planFor(held) : null;
-        if (!how || !isWanted(current, role)) return;
-        Object.assign(held, { terminal: null, earlier: [...(held.earlier ?? []), terminal], reopen: { how } });
-        if (how === 'anew') held.id = randomUUID();
-        delete held.turned;
-        log(now, `${ticket.name}: the session of its ${role} has ended, and is ${how === 'anew' ? 'started anew' : 'resumed'}`);
-      });
+  for (const found of heldSessions(await readState(folder))) {
+    const { session, wanted } = found;
+    const { terminal } = session;
+    if (!wanted || !terminal || session.closed) continue;
+    let seen: herdr.Standing | undefined;
+    try {
+      seen = herdr.standingOf(terminal);
+    } catch {
+      continue;
     }
+    if (!seen) continue;
+    // Herdr may not know the turns of one that has ended, so they are noted while it can say them.
+    const turned = seen.turn > 0 && !session.turned && Boolean(session.resumed || session.anew);
+    if (seen.how !== 'ended' && !turned) continue;
+    await updateState(folder, (now) => {
+      const current = heldSessions(now).find(sameAs(found));
+      const held = current?.session;
+      if (now.paused || held?.terminal !== terminal) return;
+      if (turned) held.turned = true;
+      const how = seen.how === 'ended' ? planFor(held) : null;
+      if (!how || !current!.wanted) return;
+      Object.assign(held, { terminal: null, earlier: [...(held.earlier ?? []), terminal], reopen: { how } });
+      if (how === 'anew') held.id = randomUUID();
+      delete held.turned;
+      log(now, `${found.name}: the session of its ${found.role} has ended, and is ${how === 'anew' ? 'started anew' : 'resumed'}`);
+    });
   }
 }
+
+/** Records that a session that was to be opened again is there, and returns what its message told. */
+export function opened(session: Session): Reopen['owes'] {
+  if (!session.reopen) return undefined;
+  const { how, owes } = session.reopen;
+  if (how === 'anew') Object.assign(session, { anew: true, resumed: false });
+  else session.resumed = true;
+  delete session.reopen;
+  delete session.pause;
+  delete session.sentAt;
+  delete session.resent;
+  return owes;
+}
+
+/** What a session that takes the place of one that ended is told beside its first message. */
+export const anotherHadBegun = (folder: string, name: string) =>
+  `Another session had begun this work and ended. The work is in the worktree, and your report folder ${reportsOf(folder, name)} may hold notes.`;
+
+/** The terminals of every session that the script started, those that ended among them. */
+export const startedTerminals = ({ tickets, finals }: State) =>
+  [...tickets.flatMap((ticket) => Object.values(ticket.sessions)), ...finals.flatMap(({ session }) => session ?? [])].flatMap(
+    ({ terminal, earlier = [] }) => [terminal, ...earlier],
+  );

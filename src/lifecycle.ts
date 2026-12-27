@@ -75,13 +75,22 @@ export function filesOf(folder: string, kind: DocumentKind): File[] {
     .map((path) => ({ path, content: readFileSync(join(folder, path)) }));
 }
 
+/** The documents this command has read from a commit, which never changes what is in it. */
+const read = new Map<string, File[]>();
+
 export const approvedFiles = (folder: string, kind: DocumentKind, commit: string): File[] => {
-  const { roots, belongs } = documents[kind];
-  return workspace
-    .filesAt(folder, commit, roots)
-    .filter(belongs)
-    .sort(byPath)
-    .map((path) => ({ path, content: workspace.fileAt(folder, commit, path) }));
+  const key = [folder, kind, commit].join('\0');
+  let files = read.get(key);
+  if (!files) {
+    const { roots, belongs } = documents[kind];
+    files = workspace
+      .filesAt(folder, commit, roots)
+      .filter(belongs)
+      .sort(byPath)
+      .map((path) => ({ path, content: workspace.fileAt(folder, commit, path) }));
+    read.set(key, files);
+  }
+  return files;
 };
 
 export const isText = (content: Buffer) => !content.includes(0);

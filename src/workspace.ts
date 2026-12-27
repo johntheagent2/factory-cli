@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, rmSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { Refusal } from './refusal.ts';
 
@@ -163,10 +164,6 @@ export const filesAt = (folder: string, commit: string, roots: string[]) =>
 export const fileAt = (folder: string, commit: string, path: string): Buffer =>
   output(folder, ['cat-file', 'blob', `${commit}:${path}`]);
 
-/** What `to` holds that differs from `from`, byte for byte as git writes it. */
-export const diffBetween = (clonePath: string, from: string, to: string): Buffer =>
-  output(clonePath, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', from, to]);
-
 /** How the file differs from the commit, without the line endings that git changes. */
 export const changesFrom = (folder: string, commit: string, path: string) =>
   literal(folder, 'diff', '--no-color', '--no-ext-diff', '--ignore-cr-at-eol', commit, '--', path);
@@ -242,7 +239,64 @@ export function addWorktree(clonePath: string, folder: string, branch: string, f
   else git(clonePath, 'worktree', 'add', '--no-track', '-b', branch, folder, from);
 }
 
+/** A worktree of the clone with no branch, at the commit. The one that is there already is moved to it. */
+export function addDetachedWorktree(clonePath: string, folder: string, commit: string): void {
+  if (existsSync(resolve(folder, '.git'))) return void git(folder, 'checkout', '--force', '--detach', commit);
+  git(clonePath, 'worktree', 'prune');
+  git(clonePath, 'worktree', 'add', '--detach', folder, commit);
+}
+
+export const mergeBaseOf = (clonePath: string, one: string, other: string) => git(clonePath, 'merge-base', one, other);
+
+/** The diff between two commits, the same whatever the user's git config says of how a diff is written. */
+export const diffBetween = (clonePath: string, from: string, to: string): Buffer =>
+  output(clonePath, [
+    ...['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--full-index', '--unified=3'],
+    ...['--diff-algorithm=myers', '--src-prefix=a/', '--dst-prefix=b/', from, to],
+  ]);
+
+/**
+ * Names the content of a diff, so that two are told apart by what they change: without the line numbers and object ids,
+ * which change as the branch it is against moves. Of a binary file the ids are all there is to tell one content from
+ * another, so they stay. Carried over from the factory.
+ */
+export function diffIdOf(diff: string): string {
+  const normalized = diff
+    .split(/^(?=diff --git )/m)
+    .filter(Boolean)
+    .map((section) => {
+      const binary = /^(Binary files |GIT binary patch)/m.test(section);
+      return section
+        .split('\n')
+        .filter((line) => binary || !line.startsWith('index '))
+        .map((line) => (line.startsWith('@@ ') ? '@@' : line))
+        .join('\n');
+    });
+  return createHash('sha256').update(normalized.join(''), 'latin1').digest('hex');
+}
+
+/** The diff id of what `commit` holds beyond `base`, read byte for byte. */
+export const diffIdBetween = (clonePath: string, base: string, commit: string) =>
+  diffIdOf(diffBetween(clonePath, base, commit).toString('latin1'));
+
 export const commitOf = (clonePath: string, ref: string) => git(clonePath, 'rev-parse', '--verify', `${ref}^{commit}`);
+
+/**
+ * The commit a ref is at, without starting git where the files of the clone say so: the ref's own file, or else its line
+ * in "packed-refs". Git is asked when neither does, as with a repo that keeps its refs otherwise.
+ */
+export function tipFromFiles(clonePath: string, ref: string): string {
+  const read = (path: string) => {
+    try {
+      return readFileSync(join(clonePath, '.git', path), 'utf8');
+    } catch {
+      return '';
+    }
+  };
+  const packed = () => read('packed-refs').split('\n').find((line) => line.trimEnd().endsWith(` ${ref}`))?.split(' ')[0];
+  const commit = read(ref).trim() || packed() || '';
+  return /^[0-9a-f]{40,64}$/.test(commit) ? commit : commitOf(clonePath, ref);
+}
 
 /** What the worktree holds that is not committed, untracked files included, a line for each file. */
 export const uncommitted = (worktree: string) => git(worktree, 'status', '--porcelain', '--untracked-files=all');

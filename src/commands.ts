@@ -7,6 +7,7 @@ import * as workspace from './workspace.ts';
 import { designProblems, knownNames, numbered, readBlockerFile, readBreakdown, readReviewFile, sectionOf } from './tickets.ts';
 import { applyBlockers, concerns, raiseBlocker, unsettled } from './blockers.ts';
 import { guardSettings, plugin, reportsOf, worktreeOf } from './sessions.ts';
+import { finalRepoOf } from './places.ts';
 import { baselineProblems, commandsOf, haltStopped, listed, send, standingLine, tellOrchestrator, ticketReport, writeFindings } from './next.ts';
 import * as herdr from './herdr.ts';
 import { handedOver, takeOver } from './reopen.ts';
@@ -29,6 +30,7 @@ import {
   takeAttempt,
   type File,
 } from './lifecycle.ts';
+import { reportFinalReview, showFinal } from './final.ts';
 
 type Flags = Record<string, string | boolean | undefined>;
 
@@ -138,7 +140,7 @@ export async function init([name, ...given]: string[], flags: Flags, decisions: 
     writeDocuments(folder, repos);
     writeSettings(folder, decisions);
     workspace.commitAll(folder, `Set up the Feature ${name}`);
-    const state: State = { feature: name, repos, approvals: {}, proving: null, build: null, paused: null, nexts: [], newsPid: null, told: [], orchestrator: null, tickets: [], blockers: [], log: [] };
+    const state: State = { feature: name, repos, approvals: {}, proving: null, build: null, paused: null, nexts: [], newsPid: null, told: [], orchestrator: null, tickets: [], blockers: [], finals: [], log: [] };
     log(state, `init: ${repos.map((repo) => repo.name).join(', ')}`);
     await createState(folder, state);
   } catch (error) {
@@ -339,6 +341,7 @@ function problemsOf(folder: string, state: State, kind: DocumentKind, files: Fil
 }
 
 export async function show([name, ...rest]: string[]): Promise<number> {
+  if (name === 'final') return showFinal(rest);
   const kind = documentOf(name, rest, 'show <spec|design|breakdown>');
   const folder = findFeatureFolder(process.cwd());
   const state = await readState(folder);
@@ -529,7 +532,7 @@ export async function reportDone([file, ...rest]: string[]): Promise<number> {
     // A report that answers a failure which was not recorded as sent shows that it arrived, and so for findings.
     takeAttempt(ticket);
     takeRound(ticket);
-    handedOver(ticket, 'implementer');
+    handedOver(ticket.sessions.implementer);
     // The Reviewer reads whatever was reported after its review began.
     if (ticket.review) ticket.review.due = true;
     ticket.sentBack = null;
@@ -574,6 +577,8 @@ export async function reportReview([file, ...rest]: string[]): Promise<number> {
   const name = ticketIn(folder, process.cwd(), 'report-review');
   const worktree = worktreeOf(folder, name);
   const path = resolve(file);
+  const repo = finalRepoOf(await readState(folder), name);
+  if (repo) return reportFinalReview(folder, repo, path);
 
   const taken = await updateState(folder, (state) => {
     const ticket = state.tickets.find((each) => each.name === name);
@@ -601,7 +606,7 @@ export async function reportReview([file, ...rest]: string[]): Promise<number> {
     if (problems.length > 0) throw new Refusal(`The review is not taken:\n${listed(problems)}`);
 
     const reading = ++review.readings;
-    handedOver(ticket, 'reviewer');
+    handedOver(ticket.sessions.reviewer);
     for (const finding of open) {
       const { how, text } = earlier.get(finding.id)!;
       Object.assign(finding, how === 'open' ? { why: text, unanswered: true } : { open: false, why: null });
@@ -735,7 +740,7 @@ export async function deslopDone(given: string[]): Promise<number> {
 }
 
 /** Refuses a path that is no file in the report folder of the Ticket. */
-function checkReportFile(folder: string, name: string, path: string, what: string): void {
+export function checkReportFile(folder: string, name: string, path: string, what: string): void {
   const reports = reportsOf(folder, name);
   const within = existsSync(path) && statSync(path).isFile() ? relative(realpathSync.native(reports), realpathSync.native(path)) : null;
   if (within === null || within.startsWith('..') || isAbsolute(within)) {
@@ -765,6 +770,11 @@ export async function raiseBlockerCommand([file, ...rest]: string[]): Promise<nu
   const path = resolve(file);
 
   const { blocker, stopped, reviewing, orchestrator } = await updateState(folder, (state) => {
+    if (finalRepoOf(state, name)) {
+      throw new Refusal(
+        'A final review raises no Blocker, as there is no Ticket to pause. Write it under "## Notes" with a title that begins "For the user:", and run "report-review".',
+      );
+    }
     const ticket = state.tickets.find((each) => each.name === name);
     if (!ticket) throw new Refusal(`The Build has no Ticket "${name}".`);
     // At review the Reviewer is at work, and before that the Implementer.
@@ -782,7 +792,7 @@ export async function raiseBlockerCommand([file, ...rest]: string[]): Promise<nu
     );
     const { read, problems } = readBlockerFile(readFileSync(path, 'utf8'), known);
     if (problems.length > 0) throw new Refusal(`No Blocker is raised:\n${listed(problems)}`);
-    handedOver(ticket, reviewing ? 'reviewer' : 'implementer');
+    handedOver(ticket.sessions[reviewing ? 'reviewer' : 'implementer']);
     const raised = raise(state, { ...read, ticket: name, renewsAttempts: false, ...(reviewing && { from: 'reviewer' as const }) });
     return { ...raised, reviewing, orchestrator: state.orchestrator };
   });

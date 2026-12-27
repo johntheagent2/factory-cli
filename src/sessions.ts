@@ -60,7 +60,7 @@ const rule = (tool: 'Read' | 'Edit', folder: string) =>
   `${tool}(//${forward(folder).replace(/^([a-z]):/i, (_, drive: string) => drive.toLowerCase())}/**)`;
 
 /** The settings of a session, whose "env" says to a hook which session it is. */
-function settingsOf(folder: string, state: State, ticket: Ticket, role: AgentRole) {
+function settingsOf(folder: string, state: State, ticket: Owner, role: AgentRole, alsoRead: string[]) {
   const readOnly = [join(folder, 'docs'), ...state.repos.map((repo) => join(folder, repo.name))];
   const gitNetwork = state.repos.find((repo) => repo.name === ticket.repo)!.gitNetwork;
   const { disableAllHooks, hooks } = guardSettings(folder, role, ticket.name);
@@ -77,7 +77,7 @@ function settingsOf(folder: string, state: State, ticket: Ticket, role: AgentRol
     claudeMdExcludes: instructionExcludes(worktreeOf(folder, ticket.name), readOnly),
     permissions: {
       blockWritesOutsideWorkingDirectories: true,
-      allow: readOnly.map((path) => rule('Read', path)),
+      allow: [...readOnly, ...alsoRead].map((path) => rule('Read', path)),
       deny: ['Bash(git push:*)', 'PowerShell(git push:*)', ...readOnly.map((path) => rule('Edit', path))],
     },
     env: {
@@ -90,6 +90,12 @@ function settingsOf(folder: string, state: State, ticket: Ticket, role: AgentRol
     },
   };
 }
+
+/**
+ * What a session is started for: a Ticket, or the final review of a repo, which goes by a name no Ticket can have. The
+ * name is that of its worktree and report folder.
+ */
+type Owner = Pick<Ticket, 'name' | 'repo'>;
 
 /** An agent of the plugin as the program of a session: its frontmatter and its instructions. */
 function agentOf(role: AgentRole) {
@@ -111,7 +117,7 @@ function elsewhere(folder: string, state: State, ticket: Ticket): string[] {
 }
 
 /** The repo's commands, as a first message gives them. */
-function commandLines(state: State, ticket: Ticket): string[] {
+export function commandLines(state: State, ticket: Owner): string[] {
   const repo = state.repos.find((each) => each.name === ticket.repo)!;
   return [
     'The commands of the repo, run from the root of the worktree and written for cmd.exe:',
@@ -121,7 +127,10 @@ function commandLines(state: State, ticket: Ticket): string[] {
   ];
 }
 
-const script = `node "${join(plugin, 'src/factory.ts')}"`;
+export const script = `node "${join(plugin, 'src/factory.ts')}"`;
+
+/** The file with the text of a Ticket: in the documents, or for a fix Ticket in its report folder. */
+export const ticketFileOf = (folder: string, ticket: Ticket) => ticket.fix ?? join(folder, 'docs', 'issues', `${ticket.name}.md`);
 
 function implementerMessage(folder: string, state: State, ticket: Ticket): string[] {
   const docs = join(folder, 'docs');
@@ -131,7 +140,7 @@ function implementerMessage(folder: string, state: State, ticket: Ticket): strin
     `You are the Implementer of the Ticket ${ticket.name}. Build it in this worktree, on its branch ${ticketBranchOf(state.feature, ticket.name)}.`,
     `Spec: ${join(docs, 'spec.md')}`,
     `Design: ${join(docs, 'design.md')}`,
-    `Ticket: ${join(docs, 'issues', `${ticket.name}.md`)}`,
+    `Ticket: ${ticketFileOf(folder, ticket)}`,
     ...(existsSync(glossary) ? [`Glossary: ${glossary}`] : []),
     ...elsewhere(folder, state, ticket),
     ...commandLines(state, ticket),
@@ -158,7 +167,7 @@ export function reviewerPointers(folder: string, state: State, ticket: Ticket): 
     `The diff of the Ticket: git diff ${integrationBranchOf(state.feature)}...HEAD`,
     `Spec: ${join(docs, 'spec.md')}`,
     `Design: ${join(docs, 'design.md')}`,
-    `Ticket: ${join(docs, 'issues', `${ticket.name}.md`)}`,
+    `Ticket: ${ticketFileOf(folder, ticket)}`,
     ...(existsSync(glossary) ? [`Glossary: ${glossary}`] : []),
     ...elsewhere(folder, state, ticket),
     `The Implementer's report: ${ticket.report!.path}`,
@@ -187,7 +196,7 @@ const firstMessages = { implementer: implementerMessage, deslop: deslopMessage, 
 export const tabName = (ticket: string, role: AgentRole) => (role === 'implementer' ? ticket : `${ticket} ${role}`);
 
 /** The labels by which Herdr and a later command know the session. */
-export const labelsOf = (state: State, ticket: Ticket, role: AgentRole, sessionId: string, space: string) => ({
+export const labelsOf = (state: State, ticket: Owner, role: AgentRole, sessionId: string, space: string) => ({
   'herdr.space': space,
   'factory.feature': state.feature,
   'factory.ticket': ticket.name,
@@ -199,25 +208,28 @@ export const firstMessageFor = (folder: string, state: State, ticket: Ticket, ro
   firstMessages[role](folder, state, ticket);
 
 /**
- * Writes the files of the session of this role for the Ticket and returns the program to run. A session that is
- * `resumed` is given the message alone, with all the flags it was started with, which a resume does not keep.
+ * Writes the files of a session of this role and returns the program to run. A session that is `resumed` is given the
+ * message alone, with all the flags it was started with, which a resume does not keep.
  */
-export function sessionArgv(
+export function agentArgv(
   folder: string,
   state: State,
-  ticket: Ticket,
+  owner: Owner,
   role: AgentRole,
   sessionId: string,
-  { resumed = false, message }: { resumed?: boolean; message?: string } = {},
+  sessionName: string,
+  message: string,
+  alsoRead: string[] = [],
+  resumed = false,
 ): string[] {
   const { model, effort, tools, instructions } = agentOf(role);
   const sessions = join(folder, 'sessions');
-  const settings = join(sessions, `${ticket.name}-${role}.json`);
-  const prompt = join(sessions, `${ticket.name}-${role}.md`);
-  const reports = reportsOf(folder, ticket.name);
+  const settings = join(sessions, `${owner.name}-${role}.json`);
+  const prompt = join(sessions, `${owner.name}-${role}.md`);
+  const reports = reportsOf(folder, owner.name);
   mkdirSync(sessions, { recursive: true });
   mkdirSync(reports, { recursive: true });
-  writeFileSync(settings, `${JSON.stringify(settingsOf(folder, state, ticket, role), null, 2)}\n`);
+  writeFileSync(settings, `${JSON.stringify(settingsOf(folder, state, owner, role, alsoRead), null, 2)}\n`);
   writeFileSync(prompt, instructions);
   // "--add-dir" and "--tools" take all that follows up to the next flag, so neither is the last one.
   return [
@@ -225,7 +237,20 @@ export function sessionArgv(
     ...['--model', model, '--effort', effort, '--permission-mode', 'auto'],
     ...['--setting-sources', 'project', '--strict-mcp-config', '--settings', settings, '--plugin-dir', plugin],
     ...['--add-dir', reports, '--tools', tools, '--append-system-prompt-file', prompt],
-    ...[resumed ? '--resume' : '--session-id', sessionId, '--name', tabName(ticket.name, role)],
-    message ?? firstMessageFor(folder, state, ticket, role).join('\n'),
+    ...[resumed ? '--resume' : '--session-id', sessionId, '--name', sessionName],
+    message,
   ];
 }
+
+/** The same for the agent of this role of a Ticket, with its first message unless another is given. */
+export const sessionArgv = (
+  folder: string,
+  state: State,
+  ticket: Ticket,
+  role: AgentRole,
+  sessionId: string,
+  { resumed = false, message }: { resumed?: boolean; message?: string } = {},
+) => {
+  const sent = message ?? firstMessageFor(folder, state, ticket, role).join('\n');
+  return agentArgv(folder, state, ticket, role, sessionId, tabName(ticket.name, role), sent, [], resumed);
+};

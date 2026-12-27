@@ -2,7 +2,7 @@
 import * as herdr from './herdr.ts';
 import { planFor } from './reopen.ts';
 import { toSend } from './lifecycle.ts';
-import type { AgentRole, Session, Ticket } from './state.ts';
+import type { AgentRole, FinalReview, Session, Ticket } from './state.ts';
 
 /** How long a session may be quiet, or without a status after its start, before that means something. */
 const quietMs = 60_000;
@@ -58,7 +58,19 @@ function isOwed(ticket: Ticket, role: AgentRole): boolean {
 export function needOf(ticket: Ticket, role: AgentRole, sent = false): Need | null {
   const session = ticket.sessions[role];
   if (!session?.terminal || session.closed || !waitsFor(ticket, role)) return null;
-  const seen = herdr.standingOf(session.terminal);
+  return needFor(session, role, isOwed(ticket, role), sent);
+}
+
+/** The same for the final Reviewer of a repo, who is waited for until its report is taken. */
+export function needOfFinal({ session, reading, read }: FinalReview, sent = false): Need | null {
+  if (!session?.terminal || session.closed || read) return null;
+  // One that was interrupted has still to be asked again.
+  return needFor(session, 'reviewer', !reading, sent);
+}
+
+/** `owed` says that the script has still to type something into the session. */
+function needFor(session: Session, role: AgentRole, owed: boolean, sent: boolean): Need | null {
+  const seen = herdr.standingOf(session.terminal!);
   if (!seen) return null;
   const { how, message } = seen;
   const need = (kind: Need['kind'], text: string, long = false): Need => ({ kind, text, long });
@@ -75,7 +87,7 @@ export function needOf(ticket: Ticket, role: AgentRole, sent = false): Need | nu
   if (isAtQuestion(session, seen)) {
     return need('question', 'has had no status since it started, so it waits for you in its tab, where Claude Code may ask whether to trust the report folder');
   }
-  if ((how !== 'done' && how !== 'idle') || sent || isOwed(ticket, role) || isTakingUp(session, seen)) return null;
+  if ((how !== 'done' && how !== 'idle') || sent || owed || isTakingUp(session, seen)) return null;
   if (how === 'done') return need('finished', `finished its turn without ${handOver[role]}. Read in its tab what it needs`);
   const long = Date.now() - Math.max(seen.since ?? 0, at(session.sentAt), at(session.startedAt)) > quietMs;
   if (seen.turn === 0 && long) {

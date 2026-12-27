@@ -192,3 +192,6 @@ export function reviewer(folder: string, name: string, fake: Herdr) {
     },
   };
 }
+
+/** Plays the Reviewer of the final diff of a repo. */
+export const finalReviewer = (folder: string, repo: string, fake: Herdr) => reviewer(folder, `final_${repo}`, fake);

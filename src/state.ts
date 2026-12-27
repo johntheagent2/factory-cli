@@ -221,6 +221,26 @@ export interface Ticket {
   untold: number[];
   /** Set while its tab is still to be interrupted, with the process that is doing that, if one is. */
   interrupt: { pid: number | null } | null;
+  /**
+   * Set on a fix Ticket, which is in the state only: the file with its text, in its report folder, which stands for
+   * the one in "docs/issues/".
+   */
+  fix?: string;
+}
+
+/** The review of the whole diff of a repo that changed, and what the user said of that diff. */
+export interface FinalReview {
+  repo: string;
+  job: Job | null;
+  /** The session of its Reviewer, or null before one is started. */
+  session: Session | null;
+  /** The diff the Reviewer is asked to read. */
+  reading: { base: string; head: string } | null;
+  /** Set when its report is taken. The review is not repeated. */
+  read: { at: string; head: string } | null;
+  notes: { title: string; text: string }[];
+  /** The user's approval, which holds while the diff has this fingerprint. */
+  approval: { commit: string; fingerprint: string; at: string } | null;
 }
 
 /**
@@ -287,6 +307,7 @@ export interface State {
   orchestrator: string | null;
   tickets: Ticket[];
   blockers: Blocker[];
+  finals: FinalReview[];
   feature: string;
   repos: Repo[];
   /** The process that is running the commands of the repos, while one is. */
@@ -425,6 +446,7 @@ const parts: Record<keyof State, 'a text' | 'a list' | 'an object' | 'an object 
   orchestrator: 'a value or null',
   tickets: 'a list',
   blockers: 'a list',
+  finals: 'a list',
   log: 'a list',
 };
 
