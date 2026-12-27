@@ -57,7 +57,7 @@
     "version": "1.3.2",
     "licence": "MIT",
     "licenceFile": "licenses/mattpocock-skills.txt",
-    "change": "It no longer names the codebase-design and code-review skills, which the plugin does not have."
+    "change": "It calls factory:codebase-design, so that the plugin's copy runs, and no longer names the code-review skill, which the plugin does not have."
   },
   {
     "skill": "diagnosing-bugs",
@@ -98,6 +98,75 @@
   },
   {
     "skill": "goldfish",
+    "origin": "the plugin's own"
+  },
+  {
+    "skill": "codebase-design",
+    "repo": "mattpocock/skills",
+    "path": "skills/engineering/codebase-design",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "version": "1.3.2",
+    "licence": "MIT",
+    "licenceFile": "licenses/mattpocock-skills.txt",
+    "change": "Nothing."
+  },
+  {
+    "skill": "to-tickets",
+    "repo": "mattpocock/skills",
+    "path": "skills/engineering/to-tickets",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "version": "1.3.2",
+    "licence": "MIT",
+    "licenceFile": "licenses/mattpocock-skills.txt",
+    "change": "It writes to the Feature folder's docs/issues/, one repo for each Ticket, with the Repo, Blocked by, Provides and Uses lines that the script reads, needs an approved design, checks the files with the script and has factory:goldfish review them. Without an issue tracker it points to /factory:init. The variant for an issue tracker on the web is left out."
+  },
+  {
+    "skill": "humanizer",
+    "repo": "blader/humanizer",
+    "path": "skills/humanizer",
+    "commit": "772ddef05eaca885ea74a24eb3ff56c96a200a3b",
+    "version": "5.0.2",
+    "licence": "MIT",
+    "licenceFile": "licenses/humanizer.txt",
+    "change": "Nothing."
+  },
+  {
+    "skill": "archify",
+    "repo": "tt-a1i/archify",
+    "path": "archify",
+    "commit": "8a9c2d4a37fb8955e8509e73b45bfaaf12fd7a7f",
+    "version": "3.4.0",
+    "licence": "Apache-2.0",
+    "licenceFile": "licenses/archify.txt",
+    "originals": "changed files",
+    "digest": "330f05d85f16e6a5fdf2782c079c5686f19c9d448777b8bfd39014e5292da160",
+    "change": "It never checks for a newer version or shows a notice of one, as bin/archify.mjs sets ARCHIFY_UPDATE_CHECK_DISABLED. It neither offers nor makes Explainers unasked, writes no rules file and does not name the archify-pr skill. It does not offer Code Analysis after a diagram, neither in the receipt nor by a button in the page."
+  },
+  {
+    "skill": "design-risks",
+    "repo": "google/elephant-goldfish-model",
+    "path": "agents/design_critic.md",
+    "commit": "b60338cdfbccfd2783ada25473513f3b2a20ac5f",
+    "version": "0.2.0",
+    "licence": "Apache-2.0",
+    "licenceFile": "licenses/elephant-goldfish-model.txt",
+    "adapted": true,
+    "change": "Only the review of a design is kept, answering in text to the plugin's goldfish skill. It looks at the section on breaking changes, and leaves coverage to the review of the breakdown."
+  },
+  {
+    "skill": "breakdown-readiness",
+    "repo": "google/elephant-goldfish-model",
+    "path": "agents/implementation_readiness.md",
+    "also": ["resources/document_standards/implementation-readiness-standard.md"],
+    "commit": "b60338cdfbccfd2783ada25473513f3b2a20ac5f",
+    "version": "0.2.0",
+    "licence": "Apache-2.0",
+    "licenceFile": "licenses/elephant-goldfish-model.txt",
+    "adapted": true,
+    "change": "Only the review of the Tickets against the Spec and the design is kept, with its standard folded in, answering in text to the plugin's goldfish skill, and with a check of coverage."
+  },
+  {
+    "skill": "design",
     "origin": "the plugin's own"
   },
   {

@@ -9,3 +9,7 @@ The Spec and the Tickets are local markdown files in `docs/`. See `docs/agents/i
 ### Domain docs
 
 The glossary and decisions of this Feature are in `docs/`. See `docs/agents/domain.md`.
+
+### Research notes
+
+Notes on what was researched are kept in `docs/research/` of the Feature folder, never in a clone.
