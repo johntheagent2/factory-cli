@@ -24,6 +24,7 @@ Here only the script starts agents. This holds also when other instructions of t
 - Never edit code, in a clone or a worktree, and never edit the state file `factory-state.json`.
 - Never merge, and never run `report-done` or `raise-blocker`, which are the Implementer's.
 - Never settle a Blocker yourself. Only the user decides.
+- Never change the Spec, the design or a Ticket in `docs/` while the Build runs. Draft the change as under 5.
 
 ## 1. Start
 
@@ -81,6 +82,43 @@ Ask which they choose, or what else they want. Never decide, and never answer be
 answer <number> '<the answer>'
 ```
 
-Claude Code asks them to confirm it and shows the words. Then run `next`, which tells each waiting Implementer the answer as places are free. An answer leaves the Spec, the design and the Tickets as they are. If the user wants to change one of those, say that no command does that yet, and leave the Blocker open.
+Claude Code asks them to confirm it and shows the words. Then run `next`, which tells each waiting Implementer the answer as places are free.
+
+**Answer or amend.** An answer leaves the Spec, the design and the Tickets as they are, so use it when they still read right with the answer: a choice they leave open, a hint, a fix within a Ticket. Amend when one of them would be wrong or would no longer say what is to be built: another Contract, another story, another split of the work, or a Breaking or Default Change that the design does not list.
+
+## 5. An Amendment
+
+```
+draft-amendment <number>
+```
+
+It copies the approved documents to `drafts/blocker-<number>/docs/` and prints the path. Edit only there.
+
+- Make the least change that settles the problem.
+- Change every document that says the same thing, so that the Spec, the design and the Tickets agree.
+- Never remove or rename a Ticket, and never change the file of a merged one. Where merged work is now wrong, add a new Ticket that repairs it.
+- A Ticket changes a repo that may change already. A new repo needs a new Feature.
+
+```
+propose-amendment <number>
+```
+
+It prints the exact difference and a fingerprint, and stops the Tickets that the change touches. When it refuses, put right all that it names. Then tell the user in plain words what changes and why, what stops and what goes on, and where to read the difference, and ask for their decision. Run the approval with their words only after they have agreed:
+
+```
+approve amendment <number> <fingerprint> '<the answer>'
+```
+
+Claude Code asks them to confirm it. Then run `next`, which tells each waiting Implementer the answer and which documents changed. If they reject it, run `reject-amendment <number>`: the draft is dropped, the Blocker stays open, and you ask again.
+
+## 6. Start a Ticket over
+
+A Ticket keeps its work when it goes on. Start it over only when most of that work is wrong under the new design, so that adapting it would cost more than building anew. Say what speaks for it, and ask the user. Then run it before `next`:
+
+```
+start-over <ticket>
+```
+
+Claude Code asks them to confirm it. The earlier work stays on a branch, which the command names. Pass that name on.
 
 Done when the script says that every Ticket is merged.

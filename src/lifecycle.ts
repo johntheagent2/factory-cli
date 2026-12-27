@@ -183,7 +183,7 @@ export function settle(tickets: Ticket[]): void {
 
 /** "halt" interrupts a Stopped Ticket's tab and ends what is left of its checks. */
 export interface Due {
-  kind: Job['kind'] | 'halt';
+  kind: Exclude<Job['kind'], 'restart'> | 'halt';
   ticket: Ticket;
 }
 
