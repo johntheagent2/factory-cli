@@ -26,4 +26,4 @@ One line for each Blocker, and nothing else:
 Blocker 1: affected, because <one or two sentences naming what in the diff shows it>
 ```
 
-Keep the reason on that line, without quote marks or apostrophes, as it is passed to a command in quotes.
+Keep the reason on that line, without quote marks or apostrophes, as it is passed to a command in quotes. Do not use the words approve, answer, confirm-repo or start-over in it either: Claude Code would take the command for a decision of the user and ask them.
