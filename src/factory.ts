@@ -4,6 +4,7 @@ import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 const script = () => import('./commands.ts');
 const amendments = () => import('./amendments.ts');
 const final = () => import('./final.ts');
+const landing = () => import('./landing.ts');
 import { Refusal } from './refusal.ts';
 
 interface Command {
@@ -66,6 +67,9 @@ const commands: Record<string, Command> = {
     },
   },
   'send-back': { usage: "send-back <repo> '<comments>'", options: {}, run: async (args) => (await final()).sendBack(args) },
+  'catch-up': { usage: 'catch-up', options: {}, run: async (args) => (await landing()).catchUp(args) },
+  'land-repo': { usage: 'land-repo <repo> <branch>', options: {}, decision: true, run: async (args) => (await landing()).land(args) },
+  'save-pr': { usage: 'save-pr <repo>', options: {}, run: async (args) => (await landing()).savePr(args) },
   'draft-amendment': { usage: 'draft-amendment <blocker>', options: {}, run: async (args) => (await amendments()).draftAmendment(args) },
   'propose-amendment': { usage: 'propose-amendment <blocker>', options: {}, run: async (args) => (await amendments()).proposeAmendment(args) },
   'reject-amendment': { usage: 'reject-amendment <blocker>', options: {}, run: async (args) => (await amendments()).rejectAmendment(args) },

@@ -25,6 +25,7 @@ Here only the script starts agents, but for the subagent of an Impact check, as 
 - Never approve a final diff or send a repo back without the user's words for it.
 - Never merge, and never run `report-done` or `raise-blocker`, which are the Implementer's, `report-review`, which is the Reviewer's, or `deslop-done`, which is deslop's. `next` also starts deslop and drops its work when that fails, which needs nothing from you.
 - Never settle a Blocker yourself. Only the user decides.
+- Never push, and never open or merge a PR. Only `land-repo` pushes, with a branch name that the user has confirmed.
 - Never change the Spec, the design or a Ticket in `docs/` while the Build runs. Draft the change as under 5.
 
 ## 1. Start
@@ -58,7 +59,7 @@ After each `next` has ended, keep one `news` running in the background:
 news
 ```
 
-It waits, and ends when something needs you, with a line for each thing. Do what a line says, or tell the user what is needed and in which tab. Then start `news` again. A second one takes over from the first, which ends without a word. It goes on after the last merge, as the final diffs are still to come. Stop once it says that every changed repo is approved, or that no repo has changed.
+It waits, and ends when something needs you, with a line for each thing. Do what a line says, or tell the user what is needed and in which tab. Then start `news` again. A second one takes over from the first, which ends without a word. It goes on after the last merge, as the final diffs are still to come. Stop once it says that every changed repo is approved, or that no repo has changed. The landing needs no `news`.
 
 ## Pause and resume
 
@@ -196,4 +197,36 @@ send-back <repo> '<their comments>'
 
 Never approve or send back on your own judgement, and never add to their words. After a fix Ticket is merged, the repo waits for their approval again: show it anew.
 
-Done when `status` says that every changed repo is approved and the landing is next.
+Go on with the landing once `status` says that every changed repo is approved.
+
+## 10. The landing
+
+`next` and `status` say which of these is next. A `catch-up` or `land-repo` that was cut off, as when you were closed, is run again, `land-repo` with the same name.
+
+```
+catch-up
+```
+
+It takes the main branch of each changed repo in, and needs no decision. Run it in the background, as it runs the checks. When the content of a diff changed with that, the repo waits for the user again: bring it to them as under 9. A conflict or a failed check becomes a fix Ticket: go on with `next`, and run `catch-up` again after it is merged.
+
+Then push each repo. Propose a name for its new branch by the repo's own conventions: what `CONTRIBUTING.md` says, and else the names of the branches on its remote (`git -C <repo> branch -r`) and its recent commits. Ask the user which name they want, and run it only with the name they have agreed to. Claude Code asks them to confirm it:
+
+```
+land-repo <repo> <branch>
+```
+
+When it fails, pass on what git said, without changing anything in the clone yourself. It can be run again, with the same name or another.
+
+Then write the PR text of each repo to `docs/pr/<repo>.md`.
+
+Call the Skill tool with "factory:pr" and write by it, then call the Skill tool with "factory:humanizer" on what you wrote.
+
+Follow the repo's own conventions first: a PR template, `CONTRIBUTING.md`, recent commits. The text says what the design lists under "Breaking changes" for that repo. When several repos land, each text says which PR comes first and why: the repo that provides a Contract comes before the one that uses it. Save each:
+
+```
+save-pr <repo>
+```
+
+Then tell the user for each repo its branch, its commit and where the PR text is, that they open and merge the PRs, and that the Feature folder can be deleted once those are merged. Never open or merge one.
+
+Done when `status` says that the user opens and merges the PRs.

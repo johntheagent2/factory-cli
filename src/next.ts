@@ -61,6 +61,7 @@ import {
   type Standing,
 } from './lifecycle.ts';
 import { dueFinals, finalKey, finalLines, finalsDue } from './final.ts';
+import { landingLines } from './landing.ts';
 
 export const listed = (lines: string[]) => lines.map((line) => `  ${line}`).join('\n');
 
@@ -1526,6 +1527,6 @@ export function ticketReport(folder: string, state: State): string {
     report.push(...reviewLines(ticket).map((line) => indented(line, '    ')));
     if (ticket.report) report.push(`    choices made alone:\n${indented(ticket.report.choices, '      ')}`);
   }
-  report.push(...finalLines(folder, state, justSent));
+  report.push(...finalLines(folder, state, justSent), ...landingLines(folder, state));
   return report.join('\n');
 }

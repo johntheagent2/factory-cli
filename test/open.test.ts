@@ -31,14 +31,31 @@ describe('init', () => {
         'Bash(*factory.ts*answer*)',
         'Bash(*factory.ts*approve*)',
         'Bash(*factory.ts*confirm-repo*)',
+        'Bash(*factory.ts*land-repo*)',
         'Bash(*factory.ts*start-over*)',
         'PowerShell(*factory.ts*answer*)',
         'PowerShell(*factory.ts*approve*)',
         'PowerShell(*factory.ts*confirm-repo*)',
+        'PowerShell(*factory.ts*land-repo*)',
         'PowerShell(*factory.ts*start-over*)',
       ].sort(),
     );
     expect(git(folder, 'ls-files', '.claude')).toBe('.claude/settings.json');
+  });
+
+  it('asks for each decision, and not for a line that only has a word like one of them', () => {
+    const settings = JSON.parse(readFileSync(join(folder, '.claude/settings.json'), 'utf8'));
+    const rules = (settings.permissions.ask as string[]).map((rule) => {
+      const pattern = /^\w+\((.*)\)$/.exec(rule)![1]!;
+      const parts = pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'));
+      return { name: /factory\.ts\*(.+)\*$/.exec(pattern)![1]!, matches: new RegExp(`^${parts.join('.*')}$`) };
+    });
+    const line = (command: string) => `node "C:/plugin/src/factory.ts" ${command}`;
+
+    for (const { name, matches } of rules) expect(line(`${name} web x`)).toMatch(matches);
+    for (const command of ["send-back web 'the landing page is wrong'", 'show final island']) {
+      for (const { matches } of rules) expect(line(command)).not.toMatch(matches);
+    }
   });
 
   it('asks for no command that is no decision, as none has the name of one in its own', async () => {

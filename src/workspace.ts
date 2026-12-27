@@ -119,12 +119,12 @@ export function removeBranch(clonePath: string, branch: string, main: string): v
   git(clonePath, 'branch', flag, branch);
 }
 
-export function fetchMain(clonePath: string, main: string): void {
+export function fetchMain(clonePath: string, main: string, then = 'run "prove" again'): void {
   try {
     git(clonePath, 'fetch', 'origin', `+refs/heads/${main}:refs/remotes/origin/${main}`);
   } catch (error) {
     throw new Refusal(
-      `could not fetch ${main} from its remote. Check the remote and the connection, then run "prove" again.\n${(error as Error).message}`,
+      `could not fetch ${main} from its remote. Check the remote and the connection, then ${then}.\n${(error as Error).message}`,
     );
   }
 }
@@ -371,3 +371,36 @@ export function mergeCommit(clonePath: string, branch: string, onto: string, com
     throw error;
   }
 }
+
+/** Removes the untracked files that are not ignored. */
+export const clean = (worktree: string) => void git(worktree, 'clean', '-ffd');
+
+/** Puts the branch on `to`, without checking it out. False, with nothing changed, when it is no longer at `from`. */
+export function moveBranch(clonePath: string, branch: string, from: string, to: string): boolean {
+  try {
+    git(clonePath, 'update-ref', `refs/heads/${branch}`, to, from);
+    return true;
+  } catch (error) {
+    if (commitOf(clonePath, `refs/heads/${branch}`) !== from) return false;
+    throw error;
+  }
+}
+
+/** Whether a branch can have this name, as it is written: git also takes such as "@{-1}" for the name of another. */
+export const isBranchName = (clonePath: string, name: string) => lineOrNull(clonePath, 'check-ref-format', '--branch', name) === name;
+
+/** The branches of the remote as it is now, each with its commit. */
+export const remoteHeads = (clonePath: string): Map<string, string> =>
+  new Map(
+    git(clonePath, 'ls-remote', '--heads', 'origin')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => {
+        const [commit, ref] = line.split('\t');
+        return [ref!.replace('refs/heads/', ''), commit!];
+      }),
+  );
+
+/** Pushes the commit to the branch and nothing else. Not forced, and the user's hooks run. */
+export const push = (clonePath: string, commit: string, branch: string) =>
+  void git(clonePath, 'push', '--no-follow-tags', '--recurse-submodules=no', 'origin', `${commit}:refs/heads/${branch}`);
