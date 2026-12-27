@@ -1,0 +1,166 @@
+import { readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { describe, expect, it } from 'vitest';
+import { builder, built, checksOf } from './builds.ts';
+import { commit, factoryWith, git, ok, startFactory, stateOf, write } from './support.ts';
+
+/** A Build whose only Ticket has reported a commit, so that its checks are due. */
+async function reported(path = 'hello.txt', content = 'hello\n') {
+  const setup = await built({ '01-say-hello': {}, '02-wave': {} });
+  await setup.run('next');
+  const implementer = builder(setup.folder, '01-say-hello', setup.fake);
+  implementer.commit(path, content);
+  await implementer.report();
+  return { ...setup, implementer, clone: join(setup.folder, 'web') };
+}
+
+const integration = 'factory/greeting/integration';
+
+/** A commit on the integration branch, as the merge of another Ticket makes it. */
+function moveIntegration(clone: string, folder: string, path: string, content: string) {
+  const other = join(folder, 'worktrees/other');
+  git(clone, 'worktree', 'add', '--detach', other, integration);
+  write(other, path, content);
+  commit(other, `Add ${path}`);
+  git(clone, 'branch', '-f', integration, git(other, 'rev-parse', 'HEAD'));
+  git(clone, 'worktree', 'remove', other);
+}
+
+const until = async (holds: () => boolean) => {
+  while (!holds()) await delay(50);
+};
+
+describe('a Ticket whose checks fail', () => {
+  it('stays at its Step with the output, is left alone and keeps its place', async () => {
+    const { folder, clone, run, fake } = await reported('broken', '');
+    const before = git(clone, 'rev-parse', integration);
+
+    const output = await run('next');
+
+    expect(output).toContain('01-say-hello: running, step checks');
+    expect(output).toContain('"node check.js" exited 1');
+    expect(output).toContain('the check says no');
+    expect(output).toContain('02-wave: ready');
+    expect(git(clone, 'rev-parse', integration)).toBe(before);
+    await run('next');
+    expect(checksOf(folder)).toEqual(['01-say-hello']);
+    expect(fake.terminals()).toHaveLength(1);
+    expect(await run('status')).toContain('the check says no');
+  });
+});
+
+describe('the merge', () => {
+  it('leaves a conflict on the Ticket, with both branches as they were', async () => {
+    const { folder, clone, run, implementer } = await reported('hello.txt', 'hello\n');
+    moveIntegration(clone, folder, 'hello.txt', 'hallo\n');
+    const before = [git(clone, 'rev-parse', integration), git(implementer.worktree, 'rev-parse', 'HEAD')];
+
+    const output = await run('next');
+
+    expect(output).toContain('conflicts');
+    expect(output).toContain('hello.txt');
+    expect([git(clone, 'rev-parse', integration), git(implementer.worktree, 'rev-parse', 'HEAD')]).toEqual(before);
+    expect(git(implementer.worktree, 'status', '--porcelain')).toBe('');
+    expect(checksOf(folder)).toEqual([]);
+  });
+
+  it('takes the merged result of the integration branch and the Ticket, and checks again when the branch moved', async () => {
+    const { folder, clone, fake } = await reported();
+    write(folder, '../hold', '');
+    const running = factoryWith(fake.env, folder, 'next');
+    await until(() => checksOf(folder).length === 1);
+    moveIntegration(clone, folder, 'other.txt', 'other\n');
+    rmSync(join(folder, '../hold'));
+
+    const { stdout } = await running;
+
+    expect(stdout).toContain('moved since its checks');
+    expect(checksOf(folder)).toEqual(['01-say-hello', '01-say-hello']);
+    expect(git(clone, 'show', `${integration}:other.txt`)).toBe('other');
+    expect(git(clone, 'show', `${integration}:hello.txt`)).toBe('hello');
+  });
+});
+
+describe('next beside another command', () => {
+  it('does not run the checks twice, and says they are running', async () => {
+    const { folder, fake, run } = await reported();
+    write(folder, '../hold', '');
+    const first = factoryWith(fake.env, folder, 'next');
+    await until(() => checksOf(folder).length === 1);
+
+    const second = await run('next');
+
+    expect(second).toContain('waits for: the checks, which are running');
+    rmSync(join(folder, '../hold'));
+    await first;
+    expect(checksOf(folder).filter((name) => name === '01-say-hello')).toHaveLength(1);
+  });
+
+  it('runs the checks again after one that was ended', async () => {
+    const { folder, run } = await reported();
+    write(folder, '../hold', '');
+    const ended = startFactory(folder, 'next');
+    await until(() => checksOf(folder).length === 1);
+    ended.kill('SIGKILL');
+    await new Promise((done) => ended.on('exit', done));
+    rmSync(join(folder, '../hold'));
+
+    expect(await run('next')).toContain('01-say-hello: merged');
+  });
+
+  it('moves nothing on when the worktree has another commit than the one that was checked', async () => {
+    const { folder, fake, implementer } = await reported();
+    write(folder, '../hold', '');
+    const running = factoryWith(fake.env, folder, 'next');
+    await until(() => checksOf(folder).length === 1);
+    implementer.commit('more.txt', 'more\n');
+    rmSync(join(folder, '../hold'));
+
+    const { stdout } = await running;
+
+    expect(stdout).toContain('their result is dropped');
+    expect(git(join(folder, 'web'), 'show', `${integration}:more.txt`)).toBe('more');
+    expect(checksOf(folder).slice(0, 2)).toEqual(['01-say-hello', '01-say-hello']);
+  });
+});
+
+describe('a Baseline that is not approved as it is', () => {
+  it('lets nothing merge or start, and says why, until it is put back', async () => {
+    const { folder, run, fake } = await reported();
+    const spec = readFileSync(join(folder, 'docs/spec.md'), 'utf8');
+    write(folder, 'docs/spec.md', `${spec}\nMore.\n`);
+
+    const output = await run('next');
+
+    expect(output).toContain('Nothing starts or merges');
+    expect(output).toContain('The Spec is lapsed');
+    expect(stateOf(folder).tickets[0]).toMatchObject({ state: 'running', step: 'merge' });
+    expect(fake.terminals()).toHaveLength(1);
+
+    write(folder, 'docs/spec.md', spec);
+    const after = await run('next');
+
+    expect(after).toContain('01-say-hello: merged');
+    expect(after).toContain('02-wave: running, step build');
+  });
+});
+
+describe('Tickets that depend on each other', () => {
+  it('are built in that order, one at a time, each on what was merged before', async () => {
+    const { folder, fake, run } = await built({ '01-wave': { 'Blocked by': '02' }, '02-say-hello': {} });
+
+    const first = await run('next');
+    expect(first).toContain('01-wave: waiting');
+    expect(first).toContain('waits for: 02-say-hello to be merged');
+    const hello = builder(folder, '02-say-hello', fake);
+    hello.commit('hello.txt', 'hello\n');
+    await hello.report();
+    const second = await run('next');
+
+    expect(second).toContain('02-say-hello: merged');
+    expect(second).toContain('01-wave: running, step build');
+    expect(git(join(folder, 'worktrees/01-wave'), 'show', 'HEAD:hello.txt')).toBe('hello');
+    await ok(folder, 'status');
+  });
+});

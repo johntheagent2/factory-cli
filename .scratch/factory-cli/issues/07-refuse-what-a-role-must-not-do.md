@@ -6,7 +6,7 @@
 
 **Blocked by:** 06 (Build one Ticket from start to merge)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A push in any form the factory's guard knows is refused for every role, and so is changing the state file
 - [ ] An Implementer cannot edit outside its worktree and its Ticket's report folder

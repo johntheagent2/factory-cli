@@ -1,5 +1,5 @@
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
-import { approve, init, open, prove, recordRepo, show, status } from './commands.ts';
+import { approve, build, init, next, open, prove, recordRepo, reportDone, show, status } from './commands.ts';
 import { Refusal } from './refusal.ts';
 
 interface Command {
@@ -39,6 +39,9 @@ const commands: Record<string, Command> = {
   prove: { usage: 'prove', options: {}, run: prove },
   open: { usage: 'open', options: {}, run: open },
   status: { usage: 'status', options: {}, run: status },
+  build: { usage: 'build', options: {}, run: build },
+  next: { usage: 'next', options: {}, run: next },
+  'report-done': { usage: 'report-done <file>', options: {}, run: reportDone },
   show: { usage: 'show <spec|design|breakdown>', options: {}, run: show },
   approve: { usage: 'approve <spec|design|breakdown> <fingerprint>', options: {}, decision: true, run: approve },
 };

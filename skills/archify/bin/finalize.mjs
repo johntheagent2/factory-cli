@@ -1554,19 +1554,6 @@ export async function runFinalize({
         ? { status: 'verified', revision: source.revision, count: source.references }
         : { status: 'not-declared', count: 0,
           guidance: 'For a repository diagram, pin meta.repository and cite the source ranges on its primary elements, then rerun finalize.' };
-      if (type === 'architecture') {
-        try {
-          const { hasDefaultAnalysisSources } = await import('../modules/code-analysis/extract/shared/files.mjs');
-          if (hasDefaultAnalysisSources(repoRoot)) {
-            const missingDependencies = await checkMissingAnalysisDependencies();
-            receipt.codeAnalysisOffer = codeAnalysisOffer({
-              cliPath, repoRoot, candidate: resolvedInput, bytes: finalizedCandidate.bytes, quality, missingDependencies,
-            });
-          }
-        } catch {
-          // The optional Diagnosis offer must never invalidate a successful delivery.
-        }
-      }
     }
     receipt.artifact = receipt.ok
       ? { path: resolvedOutput, ...receipt.stages.deliver.receipt.artifact }

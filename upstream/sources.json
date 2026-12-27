@@ -50,6 +50,26 @@
     "change": "Without an issue tracker it points to /factory:init and not to the author's setup command, which the plugin does not have."
   },
   {
+    "skill": "tdd",
+    "repo": "mattpocock/skills",
+    "path": "skills/engineering/tdd",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "version": "1.3.2",
+    "licence": "MIT",
+    "licenceFile": "licenses/mattpocock-skills.txt",
+    "change": "It calls factory:codebase-design, so that the plugin's copy runs, and no longer names the code-review skill, which the plugin does not have."
+  },
+  {
+    "skill": "diagnosing-bugs",
+    "repo": "mattpocock/skills",
+    "path": "skills/engineering/diagnosing-bugs",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "version": "1.3.2",
+    "licence": "MIT",
+    "licenceFile": "licenses/mattpocock-skills.txt",
+    "change": "Nothing."
+  },
+  {
     "skill": "spec-comprehension",
     "repo": "google/elephant-goldfish-model",
     "path": "agents/comprehension.md",
@@ -120,7 +140,7 @@
     "licenceFile": "licenses/archify.txt",
     "originals": "changed files",
     "digest": "330f05d85f16e6a5fdf2782c079c5686f19c9d448777b8bfd39014e5292da160",
-    "change": "It never checks for a newer version or shows a notice of one, as bin/archify.mjs sets ARCHIFY_UPDATE_CHECK_DISABLED. It neither offers nor makes Explainers unasked, writes no rules file and does not name the archify-pr skill."
+    "change": "It never checks for a newer version or shows a notice of one, as bin/archify.mjs sets ARCHIFY_UPDATE_CHECK_DISABLED. It neither offers nor makes Explainers unasked, writes no rules file and does not name the archify-pr skill. It does not offer Code Analysis after a diagram, neither in the receipt nor by a button in the page."
   },
   {
     "skill": "design-risks",
@@ -147,6 +167,10 @@
   },
   {
     "skill": "design",
+    "origin": "the plugin's own"
+  },
+  {
+    "skill": "build",
     "origin": "the plugin's own"
   }
 ]

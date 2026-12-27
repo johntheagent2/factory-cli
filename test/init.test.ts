@@ -37,6 +37,9 @@ describe('init', () => {
 
     const folder = join(work, 'greeting');
     write(folder, 'worktrees/01/file', 'x\n');
+    write(folder, '.archify/greeting/out.finalize.json', '{}\n');
+    write(folder, 'reports/01/report.md', 'x\n');
+    write(folder, 'sessions/01-implementer.json', '{}\n');
     write(folder, 'factory-state.json.lock', '1');
     expect(git(folder, 'status', '--porcelain')).toBe('');
     write(folder, 'docs/spec.md', '# Spec\n');

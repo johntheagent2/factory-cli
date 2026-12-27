@@ -254,7 +254,7 @@ export function renderDiagramHtml({ template, diagramType, meta, svg, cards, sou
     cards: renderCards(cards),
     locale: meta.locale,
     visualPreset: meta.visual_preset || 'classic',
-    diagramButton: diagramType === 'architecture' && Boolean(meta.repository),
+    diagramButton: false,
     feedbackLinks: meta.feedback_links !== false,
     returnLink: normalizeReturnLink(meta.return),
     sourceEvidence,

@@ -90,7 +90,7 @@ The script and the later steps read it, so hold to these:
 
 Use the Skill tool with "factory:archify". Draw what the user needs to judge the approach, usually how the modules connect and the one flow that matters most. Fewer is better.
 
-`archify` leaves candidates, receipts and check results beside what it makes, and every file under `docs/design/` is part of what the user approves. So work in `.archify/<name>/` of the Feature folder, with a file `.archify/.gitignore` that holds `*`. When a diagram has passed, copy exactly two files to `docs/design/`: the page, `<name>.html`, and its source, `<name>.<type>.json`. Link each page under `## Diagrams`. After a change to a diagram, copy both again.
+`archify` leaves candidates, receipts and check results beside what it makes, and every file under `docs/design/` is part of what the user approves. So work in `.archify/<name>/` of the Feature folder. When a diagram has passed, copy exactly two files to `docs/design/`: the page, `<name>.html`, and its source, `<name>.<type>.json`. Link each page under `## Diagrams`. After a change to a diagram, copy both again.
 
 Done when `docs/design/` holds those two files of each diagram and nothing else.
 

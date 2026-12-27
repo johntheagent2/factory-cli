@@ -1,5 +1,5 @@
 diff --git a/SKILL.md b/SKILL.md
-index 48db491..39766c1 100644
+index 48db491..3c32849 100644
 --- a/SKILL.md
 +++ b/SKILL.md
 @@ -1,6 +1,6 @@
@@ -29,6 +29,15 @@ index 48db491..39766c1 100644
  
  ## Existing candidate handoff
  
+@@ -55,7 +49,7 @@ Use this path for full native JSON. Read branch references only when their state
+ 
+    Include evidence in the first repository-backed draft and run `node bin/archify.mjs finalize <type> <candidate.json> <output.html> --repo-root <repo-root> --quality showcase --json`. When writing elsewhere, use the source checkout's absolute path for `--repo-root`. Relative candidate and output paths still resolve from the working directory. Match `--quality` to `meta.quality_profile`, such as `standard` for a dense first ERD pass.
+ 
+-   A passing receipt proves the included `validate`, `deliver`, strict `check`, and real-browser `browser-check` gates passed. Use its compact summary; run standalone commands only for a separate request or focused failure diagnosis. After a passing Architecture finalize with `codeAnalysisOffer`, end the delivery summary with the [Architecture Diagnosis section](references/delivery-contract.md#architecture-diagnosis-offer) in the user's language, once per repository in the task. Skip it if the user already asked for or declined analysis. Wait for yes before running the offered command.
++   A passing receipt proves the included `validate`, `deliver`, strict `check`, and real-browser `browser-check` gates passed. Use its compact summary; run standalone commands only for a separate request or focused failure diagnosis.
+ 
+ 5. A non-zero exit is never success. Read compact stdout or `evidence.summaryReceipt`, then [repair the failed gate](references/delivery-contract.md#failed-finalize-and-candidate-repair), including its repair limit. Preserve requested meaning and source evidence. For several tangled Architecture routes, read [Architecture layout repair](references/architecture-layout-repair.md); for measured field or geometry failures, read [Authoring contract](references/authoring-contract.md). Edit the connected neighborhood and rerun the complete `finalize` command from step 4. Once a run has reached `browser-check`, the output path owns that evidence: give every later run its own `--out-dir <folder>/review-<n>`.
+ 
 @@ -155,5 +149,3 @@ Do not recap commands, repair rounds, hashes, quality profiles, or check lists;
  Example: `Created [Checkout request timing](/abs/path/checkout-timing.html). Durations are illustrative, not measured.`
  
@@ -49,3 +58,102 @@ index 02139ea..2b19708 100644
  function loadCommandModules() {
    return Promise.all([
      import('./cli/runtime.mjs'),
+diff --git a/bin/finalize.mjs b/bin/finalize.mjs
+index 75262ef..4718c8c 100644
+--- a/bin/finalize.mjs
++++ b/bin/finalize.mjs
+@@ -1554,19 +1554,6 @@ export async function runFinalize({
+         ? { status: 'verified', revision: source.revision, count: source.references }
+         : { status: 'not-declared', count: 0,
+           guidance: 'For a repository diagram, pin meta.repository and cite the source ranges on its primary elements, then rerun finalize.' };
+-      if (type === 'architecture') {
+-        try {
+-          const { hasDefaultAnalysisSources } = await import('../modules/code-analysis/extract/shared/files.mjs');
+-          if (hasDefaultAnalysisSources(repoRoot)) {
+-            const missingDependencies = await checkMissingAnalysisDependencies();
+-            receipt.codeAnalysisOffer = codeAnalysisOffer({
+-              cliPath, repoRoot, candidate: resolvedInput, bytes: finalizedCandidate.bytes, quality, missingDependencies,
+-            });
+-          }
+-        } catch {
+-          // The optional Diagnosis offer must never invalidate a successful delivery.
+-        }
+-      }
+     }
+     receipt.artifact = receipt.ok
+       ? { path: resolvedOutput, ...receipt.stages.deliver.receipt.artifact }
+diff --git a/references/delivery-contract.md b/references/delivery-contract.md
+index dbfce26..0011874 100644
+--- a/references/delivery-contract.md
++++ b/references/delivery-contract.md
+@@ -441,57 +441,6 @@ The delivery interface exposes four separate claims:
+ 
+ Passing one claim never implies the others. Never claim that the deterministic receipt includes browser or perceptual review evidence.
+ 
+-## Architecture Diagnosis offer
+-
+-After a passing `finalize architecture` with `--repo-root`, the full receipt
+-and compact summary include `codeAnalysisOffer` if a bounded scan finds
+-sources eligible for the default analysis. The offer includes the effective
+-finalize `quality`, passes it in `start.argv`, and records a `dependencies`
+-status of `installed` or `missing`. Finalize performs these checks without
+-starting analysis or installing anything.
+-
+-End the delivery summary with the capability section below, in the user's
+-language, once per repository in the task. It is part of the summary, not a
+-separate question, so users learn what Diagnosis does even if they never
+-reply. Skip it if the user already asked for or declined analysis in this
+-task. Keep the bullets; adapt only wording, not the claims. If `dependencies`
+-is `missing`, the installed Skill copy is incomplete: replace the closing line
+-with the reinstall line, because analysis cannot start. If the offer includes
+-`linkedDiagrams: true`, add that sibling-diagram links work from the original
+-delivered diagram, not from the Diagnosis server. Mention the diagram button
+-only when `codeAnalysisOffer.diagramButton` is `true`; otherwise drop that
+-sentence. Start only after the user agrees.
+-
+-**中文**
+-
+-**还可以：架构诊断**（Archify 自带，在本机运行）
+-- **环形星图**：几千个文件、几万个函数之间的依赖一眼看全
+-- **可旋转的 3D 模型**：换个角度看模块怎么连在一起
+-- **组件问题数**：直接标在这张架构图上，哪里最拥挤、哪里有循环依赖、哪些依赖图里没画
+-- 每条发现都能点开看源码，也能一键交给 AI 修
+-
+-回复「好」我就启动。图右上角的「架构诊断」按钮也随时能看到这个功能。
+-（依赖缺失时，最后一句改为：分析组件缺失，需要先重新安装 Archify 才能使用。）
+-
+-**English**
+-
+-**Also available: Architecture Diagnosis** (built into Archify, runs locally)
+-- **Radial star map**: dependencies across thousands of files and functions at a glance
+-- **Rotatable 3D model**: see how modules connect from any angle
+-- **Issue counts per component**, right on this diagram: where things are most crowded, where dependencies cycle, and which dependencies the diagram doesn't show
+-- Every finding opens its source and can be handed to an AI as a fix task
+-
+-Reply "yes" and I'll start it. The **Code Analysis** button at the top right of the diagram shows this anytime.
+-(If dependencies are missing, the closing line becomes: The analysis components are missing; reinstall Archify to use it.)
+-
+-After consent, run `start.argv`. Add `--locale zh-CN` for Chinese or
+-`--locale en` for English if needed. For a repository with several supported
+-languages, select the adapter with `--language` as described in the
+-[Code Analysis guide](../modules/code-analysis/docs/USAGE.md#agent-entry-and-investigation).
+-Share the printed local URL. The original architecture diagram appears first.
+-Click **Code Analysis** (**架构诊断** in Chinese) to run analysis and open the
+-component findings, radial star map, and Atlas 3D views.
+-
+ ## Comparison presentation changes
+ 
+ Architecture comparisons include authored `meta.translations` in presentation changes. Adding, removing or editing translations changes `summary.presentationChanged`; reordering translation keys does not. An empty translation object is equivalent to an omitted catalog for presentation classification; the canonical source digest still records the authored representation. Component, relationship, boundary and repository-provenance classifications remain independent.
+diff --git a/renderers/shared/cli.mjs b/renderers/shared/cli.mjs
+index e6b0cad..9bc73e6 100644
+--- a/renderers/shared/cli.mjs
++++ b/renderers/shared/cli.mjs
+@@ -254,7 +254,7 @@ export function renderDiagramHtml({ template, diagramType, meta, svg, cards, sou
+     cards: renderCards(cards),
+     locale: meta.locale,
+     visualPreset: meta.visual_preset || 'classic',
+-    diagramButton: diagramType === 'architecture' && Boolean(meta.repository),
++    diagramButton: false,
+     feedbackLinks: meta.feedback_links !== false,
+     returnLink: normalizeReturnLink(meta.return),
+     sourceEvidence,
