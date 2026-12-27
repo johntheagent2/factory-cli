@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { plugin, reportsOf, worktreeOf } from './places.ts';
 import type { State, Ticket } from './state.ts';
-import { ticketBranchOf } from './workspace.ts';
+import { integrationBranchOf, ticketBranchOf } from './workspace.ts';
 
 export { plugin, reportsOf, worktreeOf };
 
@@ -87,6 +87,17 @@ function agentOf(role: string) {
   return { model: fields.model!, effort: fields.effort!, tools: fields.tools!.replaceAll(' ', ''), instructions: instructions! };
 }
 
+/** Where to read what was merged for the Tickets this one depends on in other repos. */
+function elsewhere(folder: string, state: State, ticket: Ticket): string[] {
+  const integration = integrationBranchOf(state.feature);
+  return state.tickets
+    .filter((each) => ticket.dependencies.includes(each.name) && each.repo !== ticket.repo)
+    .map(
+      ({ name, repo }) =>
+        `It depends on the Ticket ${name} of another repo, merged into the branch ${integration} of the clone ${join(folder, repo)}. That clone has its main branch checked out, so read what was merged with "git show ${integration}:<file>" and "git grep <text> ${integration}" there, not from its files.`,
+    );
+}
+
 function firstMessage(folder: string, state: State, ticket: Ticket): string {
   const repo = state.repos.find((each) => each.name === ticket.repo)!;
   const commands = Object.entries(repo.commands!)
@@ -101,6 +112,7 @@ function firstMessage(folder: string, state: State, ticket: Ticket): string {
     `Design: ${join(docs, 'design.md')}`,
     `Ticket: ${join(docs, 'issues', `${ticket.name}.md`)}`,
     ...(existsSync(glossary) ? [`Glossary: ${glossary}`] : []),
+    ...elsewhere(folder, state, ticket),
     'The commands of the repo, run from the root of the worktree and written for cmd.exe:',
     ...commands,
     `Report folder: ${reports}`,

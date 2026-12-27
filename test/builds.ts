@@ -6,7 +6,7 @@ import { commit, factoryWith, herdr, ok, repo, tempDir, write, type Herdr } from
 
 /**
  * The repo's command. It adds the worktree it ran in to "ran.log" beside the Feature folder, waits while the file
- * "hold" is there, and fails when a file "broken" is in the worktree or "fail" beside the Feature folder.
+ * "hold" or "hold-<worktree>" is there, and fails when a file "broken" is in the worktree or "fail" beside the Feature folder.
  */
 const check = `
 const { appendFileSync, existsSync } = require('node:fs');
@@ -15,7 +15,8 @@ const work = resolve(process.cwd(), '../../..');
 const beside = (name) => resolve(work, name);
 if (basename(resolve(process.cwd(), '..')) === 'worktrees') {
   appendFileSync(beside('ran.log'), basename(process.cwd()) + '\\n');
-  const hold = () => existsSync(beside('hold')) ? setTimeout(hold, 50) : done();
+  const held = () => existsSync(beside('hold')) || existsSync(beside('hold-' + basename(process.cwd())));
+  const hold = () => held() ? setTimeout(hold, 50) : done();
   const done = () => {
     if (existsSync('broken') || existsSync(beside('fail'))) {
       console.log('the check says no');
@@ -29,15 +30,18 @@ if (basename(resolve(process.cwd(), '..')) === 'worktrees') {
 interface Options {
   approve?: string[];
   prove?: boolean;
+  /** The repos of the Feature, all of which may change. "web" alone if not said. */
+  repos?: string[];
 }
 
-/** A Feature with the repo "web", these Tickets, and everything approved and proven unless told otherwise. */
+/** A Feature with its repos, these Tickets, and everything approved and proven unless told otherwise. */
 export async function approvedFeature(tickets: Record<string, Record<string, string>>, options: Options = {}) {
-  const web = repo('web', { 'check.js': check });
+  const names = options.repos ?? ['web'];
+  const repos = names.map((name) => repo(name, { 'check.js': check }));
   const work = tempDir();
-  await ok(work, 'init', 'greeting', web.checkout);
+  await ok(work, 'init', 'greeting', ...repos.map((each) => each.checkout));
   const folder = join(work, 'greeting');
-  await ok(folder, 'confirm-repo', 'web', '--change', '--no-git-network', '--test=node check.js');
+  for (const name of names) await ok(folder, 'confirm-repo', name, '--change', '--no-git-network', '--test=node check.js');
   if (options.prove !== false) await ok(folder, 'prove');
   write(folder, 'docs/spec.md', spec);
   write(folder, 'docs/design.md', design());
@@ -47,8 +51,8 @@ export async function approvedFeature(tickets: Record<string, Record<string, str
 }
 
 /** The same with the Build started from the terminal "t1". `run` runs a command of the script from there. */
-export async function built(tickets: Record<string, Record<string, string>>) {
-  const { folder, work } = await approvedFeature(tickets);
+export async function built(tickets: Record<string, Record<string, string>>, options: Options = {}) {
+  const { folder, work } = await approvedFeature(tickets, options);
   const fake = herdr();
   const run = async (...args: string[]) => {
     const { code, stdout, stderr } = await factoryWith(fake.env, folder, ...args);

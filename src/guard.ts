@@ -149,6 +149,18 @@ const stateDenial = (path: string) =>
     'Read it if you need to, and let a command of the script, such as "status", change or show what it holds.',
   );
 
+/** Whether the word names the Feature folder's .claude/, which holds the Orchestrator's guard and the "ask" rules. */
+function isSettings({ folder }: Session, word: string, cwd: string): boolean {
+  const place = placeOf(word, cwd);
+  return Boolean(place) && isWithin(join(folder, '.claude'), place!);
+}
+
+const settingsDenial = (what: string) =>
+  deny(
+    `${what} .claude/ of the Feature folder holds the guard of this session and the user's "ask" rules.`,
+    'Read it if you need to. The user changes these settings by hand: say what you would change, and why.',
+  );
+
 /** The clones, the worktrees and the sessions, which the Orchestrator leaves alone. */
 function keptFromOrchestrator({ folder }: Session): string[] {
   const { repos } = JSON.parse(readFileSync(join(folder, stateName), 'utf8')) as { repos: { name: string }[] };
@@ -161,6 +173,7 @@ function edit(session: Session, path: string, cwd: string): Denial | null {
   if (isState(session, path, cwd)) return stateDenial(path);
   const place = placeOf(path, cwd);
   if (session.role === 'orchestrator') {
+    if (isSettings(session, path, cwd)) return settingsDenial(`Do not edit ${path}.`);
     return place === null || within(keptFromOrchestrator(session), place)
       ? deny(
           `Do not edit ${path}. The clones, the worktrees and sessions/ belong to the Tickets and the script.`,
@@ -639,17 +652,22 @@ function reviewer({ reports, worktree }: Session, commands: Simple[], cwd: strin
   return null;
 }
 
-/** The Orchestrator, in the user's own session: the documents are its, the clones, worktrees and sessions are not. */
+/** The Orchestrator, in the user's own session: the documents are its, the clones, worktrees, sessions and .claude/ are not. */
 function orchestrator(session: Session, commands: Simple[], cwd: string): Denial | null {
   const { folder } = session;
   const instead = 'Edit only the documents of the Feature folder. Code is changed by the Implementer of a Ticket.';
-  const refuse = (what: string) => deny(`${what} The clones, the worktrees and sessions/ belong to the Tickets and the script.`, instead);
+  const refuse = (what: string, path: string, at: string) =>
+    isSettings(session, path, at)
+      ? settingsDenial(what)
+      : deny(`${what} The clones, the worktrees and sessions/ belong to the Tickets and the script.`, instead);
   let kept: string[] | null = null;
   const isKept = (path: string, at: string) => {
     const place = placeOf(path, at);
-    return place === null || (place !== '' && within((kept ??= keptFromOrchestrator(session)), place));
+    return place === null || (place !== '' && (isSettings(session, path, at) || within((kept ??= keptFromOrchestrator(session)), place)));
   };
-  let namesKept = false;
+  // .NET takes its paths in parentheses, which are read as commands of their own.
+  const dotNet = commands.some(({ words }) => words.some((word) => !word.quoted && dotNetWrite.test(word.text)));
+  let namesKept: [path: string, at: string] | undefined;
   let handedOn: string | null = null;
   for (const { command, at } of placed(commands, cwd, folder)) {
     const { words, programs, name } = command;
@@ -660,20 +678,22 @@ function orchestrator(session: Session, commands: Simple[], cwd: string): Denial
       const repo = words.flatMap((word) => word.text.match(/^(?:GIT_DIR|GIT_WORK_TREE)=(.+)/)?.[1] ?? []);
       const works = [...git.places, ...repo].reduce((from, path) => win32.resolve(from, placeOf(path, from) || '.'), at);
       const target = [works, ...(gitWriters.has(git.subcommand) ? git.rest.filter((word) => !word.startsWith('-')) : [])];
-      if (target.some((path) => isKept(path, at))) return refuse(`Do not run "git ${git.subcommand}" on a clone or a worktree.`);
+      const found = [...target, ...git.rest.filter((word) => isSettings(session, word, works))].find((path) => isKept(path, works));
+      if (found !== undefined) return refuse(`Do not run "git ${git.subcommand}" on ${found}.`, found, works);
     }
     const written = redirected(command).find((path) => isKept(path, at));
-    if (written !== undefined) return refuse(`Do not write to ${written}.`);
+    if (written !== undefined) return refuse(`Do not write to ${written}.`, written, at);
     // A program that writes and names no file writes where it runs.
     const args = writerArgs(command);
     const rewrites = writesByCode(command) || words.some((word) => /^--(write|fix)(=|$)/.test(word.text));
-    const changed = args?.length === 0 ? ['.'] : [...(args ?? []), ...(rewrites ? namedBy(command) : [])];
+    const changed = [...(args?.length === 0 ? ['.'] : (args ?? [])), ...(rewrites || dotNet ? namedBy(command, dotNet) : [])];
     const found = changed.find((path) => isKept(path, at));
-    if (found !== undefined) return refuse(`Do not change ${found}.`);
+    if (found !== undefined) return refuse(`Do not change ${found}.`, found, at);
     if (changesWhatItIsHanded(command)) handedOn = name;
-    namesKept ||= !movers.has(name) && namedBy(command).some((path) => isKept(path, at));
+    const path = movers.has(name) ? undefined : namedBy(command).find((each) => isKept(each, at));
+    if (path !== undefined) namesKept ??= [path, at];
   }
-  return namesKept && handedOn !== null ? refuse(`${handedOn} is handed files through a pipe here.`) : null;
+  return namesKept && handedOn !== null ? refuse(`${handedOn} is handed files through a pipe here.`, ...namesKept) : null;
 }
 
 const byRole = { orchestrator, implementer: builder, deslop: builder, reviewer };

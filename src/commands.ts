@@ -1,30 +1,25 @@
-import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { Refusal } from './refusal.ts';
 import { runChecks } from './checks.ts';
 import { createState, findFeatureFolder, isAlive, readState, log, stateName, updateState, type Commands, type DocumentKind, type Repo, type State, type Ticket } from './state.ts';
 import * as workspace from './workspace.ts';
 import { designProblems, readBreakdown, sectionOf } from './tickets.ts';
-import { guardSettings, implementerArgv, plugin, reportsOf, worktreeOf } from './sessions.ts';
+import { guardSettings, plugin, reportsOf, worktreeOf } from './sessions.ts';
+import { baselineProblems, commandsOf, listed, standingLine, ticketReport } from './next.ts';
 import * as herdr from './herdr.ts';
 import {
   approvedFiles,
   changesSince,
   documentKinds,
   documents,
-  due,
   filesOf,
   fingerprintOf,
   isText,
   settle,
   standingOf,
   stepAfter,
-  stepWhenMoved,
-  type Due,
   type File,
-  type Standing,
 } from './lifecycle.ts';
 
 type Flags = Record<string, string | boolean | undefined>;
@@ -217,8 +212,6 @@ export async function recordRepo([name, ...rest]: string[], flags: Flags): Promi
   return 0;
 }
 
-const commandsOf = ({ install, typecheck, test }: Commands) => [install, typecheck, test].filter(Boolean);
-
 /** Marks that this process runs the commands, and returns the repos that have any recorded. */
 function startProving(folder: string) {
   return updateState(folder, (state) => {
@@ -337,8 +330,6 @@ function problemsOf(folder: string, state: State, kind: DocumentKind, files: Fil
   return problems;
 }
 
-const listed = (lines: string[]) => lines.map((line) => `  ${line}`).join('\n');
-
 export async function show([name, ...rest]: string[]): Promise<number> {
   const kind = documentOf(name, rest, 'show <spec|design|breakdown>');
   const folder = findFeatureFolder(process.cwd());
@@ -400,9 +391,6 @@ export async function approve([name, given, ...rest]: string[]): Promise<number>
   return 0;
 }
 
-const standingLine = (standing: Standing) =>
-  standing.status === 'lapsed' ? `lapsed, as ${standing.why}` : standing.status;
-
 export async function status(given: string[]): Promise<number> {
   if (given.length > 0) throw new Refusal('"status" takes no arguments.');
   const folder = findFeatureFolder(process.cwd());
@@ -419,17 +407,6 @@ export async function status(given: string[]): Promise<number> {
   }
   if (state.build) console.log(ticketReport(folder, state));
   return 0;
-}
-
-/** Why nothing may start or merge: the documents that are not approved as they are. */
-function baselineProblems(folder: string, state: State): string[] {
-  return documentKinds.flatMap((kind) => {
-    const standing = standingOf(folder, state.approvals, kind);
-    if (standing.status === 'approved') return [];
-    return [
-      `The ${documents[kind].title} is ${standingLine(standing)}. Approve it (show ${kind}, then approve ${kind} <fingerprint>), or put it back as it was approved.`,
-    ];
-  });
 }
 
 /** The Tickets of the approved breakdown, none of them started. */
@@ -483,285 +460,6 @@ export async function build(given: string[]): Promise<number> {
   });
   console.log(message);
   return 0;
-}
-
-const ticketNamed = (state: State, name: string) => state.tickets.find((ticket) => ticket.name === name)!;
-
-/** Whether this process still has the Ticket marked for this job. */
-const marked = (ticket: Ticket, kind: Due['kind']) => ticket.job?.kind === kind && ticket.job.pid === process.pid;
-
-/** Marks what is due as this command's, before it is done. */
-function claim(state: State, { kind, ticket }: Due): void {
-  ticket.job = { kind, pid: process.pid };
-  if (ticket.state === 'ready') {
-    ticket.state = 'running';
-    ticket.step = 'build';
-    ticket.sessions.implementer = { id: randomUUID(), terminal: null, tab: null, closed: false };
-    log(state, `${ticket.name}: opening a tab for its Implementer`);
-  }
-  if (kind === 'merge') ticket.merge = { onto: ticket.checked!.base, commit: ticket.checked!.commit };
-}
-
-/** One thing that is due, of one Ticket. A name added to `skipped` is not tried again by this command. */
-type Action = (folder: string, name: string, skipped: Set<string>) => Promise<void>;
-
-/** Herdr shows the tab of a terminal a moment after it has started it. */
-async function tabShowing(terminal: string) {
-  for (let tries = 0; tries < 20; tries++) {
-    const tab = herdr.tabOf({ id: null, terminal });
-    if (tab) return tab;
-    await delay(250);
-  }
-}
-
-const openSession: Action = async (folder, name, skipped) => {
-  const state = await readState(folder);
-  const ticket = ticketNamed(state, name);
-  const session = ticket.sessions.implementer!;
-  let terminal = session.terminal;
-  try {
-    // A command that was ended may have started the session without recording it.
-    terminal ??= herdr.terminalLabelled('factory.session', session.id) ?? null;
-  } catch (error) {
-    // The mark stays, so that the next "next" looks again before it starts anything.
-    skipped.add(name);
-    console.log(`${name}: Herdr could not be asked for its session. ${(error as Error).message}`);
-    return;
-  }
-  try {
-    if (!terminal) {
-      const parent = state.orchestrator;
-      if (!parent) throw new Error('No Herdr terminal has run "build" or "next", so there is no window to open a tab in.');
-      const space = herdr.spaceOf(parent);
-      const worktree = worktreeOf(folder, name);
-      workspace.addWorktree(
-        join(folder, ticket.repo),
-        worktree,
-        workspace.ticketBranchOf(state.feature, name),
-        workspace.integrationBranchOf(state.feature),
-      );
-      const argv = implementerArgv(folder, state, ticket, session.id);
-      const labels = {
-        'herdr.space': space,
-        'factory.feature': state.feature,
-        'factory.ticket': name,
-        'factory.session': session.id,
-      };
-      terminal = herdr.startSession({ folder: worktree, parent, labels, argv });
-    }
-  } catch (error) {
-    skipped.add(name);
-    await updateState(folder, (now) => {
-      const current = ticketNamed(now, name);
-      if (!marked(current, 'open')) return;
-      Object.assign(current, { state: 'ready', step: null, job: null, sessions: {} });
-      log(now, `${name}: no tab could be opened`);
-    });
-    console.log(`${name}: no tab could be opened. ${(error as Error).message}\n  "next" tries again when it is run again.`);
-    return;
-  }
-
-  await updateState(folder, (now) => {
-    ticketNamed(now, name).sessions.implementer!.terminal = terminal;
-    log(now, `${name}: its Implementer runs in terminal ${terminal}`);
-  });
-  let tab: string | null = null;
-  try {
-    tab = (await tabShowing(terminal))?.id ?? null;
-    if (tab) herdr.renameTab(tab, name);
-  } catch (error) {
-    console.log(`${name}: its tab could not be named. ${(error as Error).message}`);
-  }
-  await updateState(folder, (now) => {
-    const current = ticketNamed(now, name);
-    current.sessions.implementer!.tab = tab;
-    if (marked(current, 'open')) current.job = null;
-  });
-  console.log(`${name}: opened a tab for its Implementer`);
-};
-
-/** Merges the integration branch into the Ticket's and runs the repo's commands there, without the lock. */
-async function checkWorktree(folder: string, state: State, ticket: Ticket) {
-  const worktree = worktreeOf(folder, ticket.name);
-  const branch = workspace.ticketBranchOf(state.feature, ticket.name);
-  const integration = workspace.integrationBranchOf(state.feature);
-  const failed = (reason: string, output: string) => ({ failure: { reason, output }, base: '', head: null });
-
-  if (workspace.checkedOutBranch(worktree) !== branch) return failed(`its worktree is not on ${branch}`, worktree);
-  workspace.abortMerge(worktree);
-  const dirty = workspace.uncommitted(worktree);
-  if (dirty) return failed('its worktree has changes that are not committed', dirty);
-  const base = workspace.commitOf(join(folder, ticket.repo), `refs/heads/${integration}`);
-  const conflicts = workspace.mergeInto(worktree, base, `Merge ${integration} into ${branch}`);
-  if (conflicts.length > 0) return failed(`merging ${integration} into it conflicts`, conflicts.join('\n'));
-
-  const head = workspace.headCommit(worktree);
-  console.log(`${ticket.name}: running the checks`);
-  const commands = commandsOf(state.repos.find((repo) => repo.name === ticket.repo)!.commands!);
-  const failure = await runChecks(commands, worktree);
-  if (!failure) return { failure: null, base, head };
-  return { failure: { reason: `"${failure.command}" exited ${failure.exitCode}`, output: failure.output }, base, head };
-}
-
-const check: Action = async (folder, name) => {
-  const state = await readState(folder);
-  const { failure, base, head } = await checkWorktree(folder, state, ticketNamed(state, name));
-  const outcome = await updateState(folder, (now) => {
-    const ticket = ticketNamed(now, name);
-    if (!marked(ticket, 'checks')) return null;
-    ticket.job = null;
-    // A result for a Ticket that has moved since, or for commits that are not there any more, moves nothing on.
-    if (ticket.state !== 'running' || ticket.step !== 'checks') return null;
-    if (head && workspace.headCommit(worktreeOf(folder, name)) !== head) return null;
-    if (failure) {
-      ticket.failure = failure;
-      log(now, `${name}: ${failure.reason}`);
-      return `${name}: ${failure.reason}`;
-    }
-    ticket.checked = { base, commit: head! };
-    ticket.step = stepAfter('checks');
-    log(now, `${name}: the checks passed on ${head}`);
-    return `${name}: the checks passed`;
-  });
-  console.log(outcome ?? `${name}: it moved while the checks ran, so their result is dropped`);
-};
-
-const merge: Action = async (folder, name) => {
-  const state = await readState(folder);
-  const ticket = ticketNamed(state, name);
-  const clonePath = join(folder, ticket.repo);
-  const integration = workspace.integrationBranchOf(state.feature);
-  const { onto, commit } = ticket.merge!;
-  // A command that was ended may have merged without recording it.
-  const done =
-    workspace.contains(clonePath, integration, commit) ||
-    workspace.mergeCommit(clonePath, integration, onto, commit, `Merge ${name}: ${ticket.title}`);
-  await updateState(folder, (now) => {
-    const current = ticketNamed(now, name);
-    current.job = null;
-    current.merge = null;
-    if (done) {
-      Object.assign(current, { state: 'merged', step: null });
-      settle(now.tickets);
-      log(now, `${name}: merged ${commit} into ${integration}`);
-    } else {
-      Object.assign(current, { step: stepWhenMoved, checked: null });
-      log(now, `${name}: ${integration} moved since its checks`);
-    }
-  });
-  console.log(done ? `${name}: merged` : `${name}: ${integration} moved since its checks, which run again`);
-};
-
-/** Closes the tab of a merged Ticket, if it holds no terminal that the script did not start. */
-const closeSession: Action = async (folder, name, skipped) => {
-  const state = await readState(folder);
-  const session = ticketNamed(state, name).sessions.implementer!;
-  const started = new Set(state.tickets.flatMap((ticket) => Object.values(ticket.sessions).map((each) => each.terminal)));
-  let closed = false;
-  try {
-    const tab = herdr.tabOf({ id: session.tab, terminal: session.terminal! });
-    const ours = !tab || tab.terminals.every((each) => started.has(each.terminal));
-    if (tab && ours) herdr.closeTab(tab.id);
-    closed = ours;
-    console.log(`${name}: its tab is ${ours ? 'closed' : 'left open, as it holds a terminal that the script did not start'}`);
-  } catch (error) {
-    console.log(`${name}: its tab could not be closed. ${(error as Error).message}`);
-  }
-  if (!closed) skipped.add(name);
-  await updateState(folder, (now) => {
-    const current = ticketNamed(now, name);
-    current.job = null;
-    if (!closed) return;
-    current.sessions.implementer!.closed = true;
-    log(now, `${name}: its tab is closed`);
-  });
-};
-
-const actions: Record<Due['kind'], Action> = { open: openSession, checks: check, merge, close: closeSession };
-
-export async function next(given: string[]): Promise<number> {
-  if (given.length > 0) throw new Refusal('"next" takes no arguments.');
-  const folder = findFeatureFolder(process.cwd());
-  await updateState(folder, (state) => {
-    if (!state.build) throw new Refusal('The Build has not started. Start it with "build".');
-    state.orchestrator = process.env.HC_TERMINAL_ID ?? state.orchestrator;
-  });
-
-  const skipped = new Set<string>();
-  for (;;) {
-    const found = await updateState(folder, (state) => {
-      settle(state.tickets);
-      const found = due(state.tickets, baselineProblems(folder, state).length > 0, skipped, isAlive);
-      if (!found) return;
-      claim(state, found);
-      return { kind: found.kind, name: found.ticket.name };
-    });
-    if (!found) break;
-    await actions[found.kind](folder, found.name, skipped);
-  }
-  console.log(ticketReport(folder, await readState(folder)));
-  return 0;
-}
-
-const indented = (text: string, by: string) => text.split(/\r?\n/).map((line) => `${by}${line}`).join('\n');
-
-/** Who or what a Ticket waits for. */
-function waitsFor(state: State, ticket: Ticket, frozen: boolean): string | null {
-  const approvals = 'the documents to be approved as they are';
-  if (ticket.state === 'merged') return null;
-  if (ticket.state === 'waiting') {
-    const merged = new Set(state.tickets.filter((each) => each.state === 'merged').map((each) => each.name));
-    return `${ticket.dependencies.filter((name) => !merged.has(name)).join(', ')} to be merged`;
-  }
-  if (ticket.state === 'ready') return frozen ? approvals : 'a free place';
-  const busy = ticket.job && isAlive(ticket.job.pid) ? ticket.job.kind : null;
-  if (ticket.failure) return `the Orchestrator, as ${ticket.failure.reason}`;
-  if (ticket.step === 'build') return "the Implementer's report";
-  if (ticket.step === 'checks') return busy ? 'the checks, which are running' : '"next", to run the checks';
-  return frozen ? approvals : 'the merge';
-}
-
-/** What may need somebody about a session that has not reported. */
-function sessionProblem(terminal: string): string | null {
-  let standing;
-  try {
-    standing = herdr.standingOf(terminal);
-  } catch (error) {
-    return `Herdr could not be asked how it is. ${(error as Error).message}`;
-  }
-  if (!standing) return null;
-  const { how, message } = standing;
-  if (how === 'blocked') {
-    return message === 'trust this folder'
-      ? 'waits for you in its tab: Claude Code asks whether to trust the folder'
-      : `is at a prompt (${message || 'unknown'}), and waits for you in its tab`;
-  }
-  if (how === 'error') return `failed: ${message}`;
-  if (how === 'done') return 'finished its turn without a report. Read in its tab what it needs';
-  return 'has ended without a report';
-}
-
-/** Where every Ticket stands, as "status" and "next" print it. */
-function ticketReport(folder: string, state: State): string {
-  const problems = baselineProblems(folder, state);
-  const lines = problems.length > 0 ? [`Nothing starts or merges:\n${listed(problems)}`] : [];
-  lines.push('Tickets:');
-  for (const ticket of state.tickets) {
-    lines.push(`  ${ticket.name}: ${ticket.state}${ticket.step ? `, step ${ticket.step}` : ''}`);
-    const session = ticket.sessions.implementer;
-    if (session?.terminal && !session.closed) {
-      lines.push(`    tab: "${ticket.name}" (terminal ${session.terminal})`);
-    }
-    const waiting = waitsFor(state, ticket, problems.length > 0);
-    if (waiting) lines.push(`    waits for: ${waiting}`);
-    if (ticket.failure) lines.push(indented(ticket.failure.output, '      '));
-    if (ticket.state === 'running' && ticket.step === 'build' && session?.terminal) {
-      const problem = sessionProblem(session.terminal);
-      if (problem) lines.push(`    session: ${problem}`);
-    }
-    if (ticket.report) lines.push(`    choices made alone:\n${indented(ticket.report.choices, '      ')}`);
-  }
-  return lines.join('\n');
 }
 
 /** The Ticket whose worktree this folder is in. */

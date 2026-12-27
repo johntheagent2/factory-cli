@@ -556,6 +556,64 @@ describe.concurrent('the Orchestrator', () => {
   });
 });
 
+describe.concurrent("the Feature folder's .claude/", () => {
+  it.each(['Write', 'Edit', 'NotebookEdit'])('is changed by no %s of the Orchestrator', async (tool) => {
+    for (const name of ['.claude/settings.json', '.claude/settings.local.json', '.CLAUDE/Settings.json', '.claude/hooks/x.js']) {
+      const path = join(folder, name);
+      const said = await refused('orchestrator', tool, { file_path: path, notebook_path: path });
+      expect(said).toContain('The user changes these settings by hand');
+    }
+  });
+
+  it.each([
+    'echo {} > .claude/settings.json',
+    'echo x >> "{F}/.claude/settings.local.json"',
+    'rm .claude/settings.json',
+    'rm -rf .claude',
+    'mv .claude old',
+    'cp docs/a.json .claude/settings.json',
+    'sed -i s/ask/allow/ .claude/settings.json',
+    'perl -pi -e s/ask/allow/ .claude/settings.json',
+    'npx prettier --write .claude',
+    'cd .claude && rm settings.json',
+    'cd .claude && echo x > settings.json',
+    'git checkout HEAD~1 -- .claude/settings.json',
+    'git rm -r .claude',
+    'git -C . restore .claude',
+    'find .claude -type f -delete',
+    'find .claude | xargs rm',
+    'Get-ChildItem .claude | Remove-Item',
+    'Set-Content .claude/settings.json x',
+    "[IO.File]::WriteAllText('.claude/settings.json', 'x')",
+    `node -e "require('fs').writeFileSync('.claude/settings.json', '{}')"`,
+    'bash -c "rm .claude/settings.json"',
+  ])('is changed by no shell command of the Orchestrator such as %j', async (command) => {
+    await shells('orchestrator', command, refused);
+  });
+
+  it('says that the user changes it by hand', async () => {
+    const said = await refused('orchestrator', 'Bash', { command: 'rm .claude/settings.json' });
+
+    expect(said).toContain('The user changes these settings by hand');
+  });
+
+  it.each([
+    'cat .claude/settings.json',
+    'ls .claude && grep -n ask .claude/settings.json',
+    'cd .claude && cat settings.json',
+    'git diff .claude/settings.json',
+    'git log -p -- .claude',
+    'cat .claude/settings.json > docs/settings.md',
+    'git commit -m "explain .claude/settings.json"',
+  ])('is read by %j', async (command) => {
+    await shells('orchestrator', command, passed);
+  });
+
+  it('is read with Read', async () => {
+    await passed('orchestrator', 'Read', { file_path: join(folder, '.claude/settings.json') });
+  });
+});
+
 describe.concurrent('a call', () => {
   it.each(roles)('that cannot be read is refused for the %s', async (role) => {
     for (const input of ['', 'not json', '{}', JSON.stringify({ tool_name: 'Bash', tool_input: {} }), '{"tool_name":"Write"}']) {

@@ -97,7 +97,7 @@ It does nothing while `skills/` or `upstream/` have uncommitted changes, when an
 | `show <spec\|design\|breakdown>` | Prints the files of the document, what changed since its last approval, everything that would make an approval refused, and a fingerprint of the content |
 | `approve <spec\|design\|breakdown> <fingerprint>` | Your approval of what `show` printed. It commits exactly the files of that document and records the commit |
 | `build` | Starts the Build with the Tickets of the approved breakdown. On a Build that has started it changes nothing |
-| `next` | Does everything that is due, ends, and prints where every Ticket stands and whom it waits for |
+| `next` | Does everything that is due, several things at the same time, ends, and prints where every Ticket stands and whom it waits for. Exits non-zero after an unexpected error |
 | `report-done <file>` | The Implementer's, run in its worktree: hands over the report in its report folder |
 | `guard <role> [<ticket>] --in <folder>` | The hook's: reads a tool call on its input and refuses what the role must not do |
 
@@ -126,10 +126,14 @@ A Ticket is `waiting` for its dependencies, `ready`, `running` or `merged`. Whil
 | checks | `next` merges the integration branch into the Ticket's branch, in its worktree, and runs install, typecheck and test there |
 | merge | `next` puts a merge commit on the integration branch, without checking it out, if that branch is still the commit the checks ran on. Otherwise the checks run again. Then it closes the tab. The worktree stays |
 
-- **One Ticket is under way at a time**, in the order of the dependencies.
+- **A Ticket starts when every Ticket it depends on is merged**, also one of another repo. The Implementer is told that repo's clone and integration branch, and reads there with `git show <branch>:<file>` and `git grep <text> <branch>`, as the clone has its main branch checked out.
+- **At most three Tickets are under way**, each from build to merge. The next starts as soon as a place is free. `status` says how many places are taken, and of a ready Ticket that it waits for one.
+- **`next` does what is due at the same time**: while one Ticket's checks run, it fills a free place and merges another. It ends when nothing is due and nothing of its own runs. Each line it prints names its Ticket. After an unexpected error in one Ticket's action it goes on with the others, and exits non-zero.
+- **Each repo takes one merge at a time**, also between two `next`. Tickets of different repos merge at the same time.
+- **A conflict leaves both branches as they were.** `status` names the Ticket and the files.
 - **A failure stops the Ticket where it is.** Failed checks, a conflict or a worktree with uncommitted changes are shown with their output, `next` leaves the Ticket alone, and it keeps its place. No command sends it back to the Implementer yet.
 - **While a document is not approved as it is**, nothing starts or merges, and `next` says why.
-- **`next` can be run at any time.** With nothing new it changes nothing, and two at once do not do the same thing twice. A command that was ended is done again, or recognised as done. A check holds no lock, and its result moves nothing on if the Ticket or its branch moved meanwhile.
+- **`next` can be run at any time.** With nothing new it changes nothing, and two at once do not do the same thing twice: the second leaves what the first has in hand, says so, and does what is in nobody's hands. They also add worktrees to a clone one after the other. A command that was ended is done again, or recognised as done. A check holds no lock, and its result moves nothing on if the Ticket or its branch moved meanwhile.
 - **`report-done` refuses** work that is not committed, a branch without a commit of its own, a file outside the report folder `reports/<ticket>/`, and a report without the section `## Choices made alone`, which may say "None". After a report the script sends the Orchestrator one line. The report counts also when that fails.
 - **The Orchestrator** is the Herdr terminal that last ran `build` or `next`. Tabs open in its space.
 - **A tab is closed** after the merge, only if the script opened it and every terminal in it was started by the script.
@@ -154,7 +158,7 @@ What the command line and the settings cannot do, unlike the factory: the sessio
 |---|---|
 | Every role | A push in any form (`git push`, `send-pack`, `subtree push`, an alias for it), any `gh`, naming `GIT_ALLOW_PROTOCOL` in a command, and changing the state file or its lock, by an edit or a shell command. Reading it is fine |
 | Every role but the Orchestrator | The decisions (`approve`, `confirm-repo`), `init`, `open`, `build` and `next`, worktree tools and `RemoteTrigger` |
-| `orchestrator` | `report-done`. Edits, writing commands and git commands that change something, in the clones, the worktrees and `sessions/` |
+| `orchestrator` | `report-done`. Edits, writing commands and git commands that change something, in the clones, the worktrees, `sessions/` and `.claude/` of the Feature folder. `.claude/` holds its guard and your "ask" rules: it may read them, and you change them by hand |
 | `implementer`, `deslop` | Edits outside the worktree and the Ticket's report folder. Shell commands that write and name a place outside them, `git` or `cd` elsewhere, and naming the rest of the Feature folder in anything but a command that reads |
 | `reviewer` | Edits outside the report folder. Redirections and writing programs that go elsewhere, `--write` and `--fix`, code that writes, git commands other than those that read, and script commands other than `status`, `show` and `report-…` |
 
@@ -219,7 +223,7 @@ The breakdown is refused for a line that cannot be read, a cycle, a name that is
 
 The folder is a git repo of its own that ignores the clones, the worktrees, the reports, the sessions, what `archify` works in (`.archify/`) and the state file. The code repos get no files of the workflow. Deleting the folder removes all of a Feature.
 
-Only one command at a time reads and writes the state. It holds `factory-state.json.lock` for that moment only, never while a clone or a check runs, and a lock whose process is gone is taken over.
+Only one command at a time reads and writes the state. It holds `factory-state.json.lock` for that moment only, never while a clone or a check runs, and a lock whose process is gone is taken over. A lock of the same kind, `factory-state.json.<repo>.worktrees.lock`, is held while a worktree is added to a clone.
 
 ## Working on the plugin
 
@@ -229,4 +233,4 @@ npm run typecheck
 npm test
 ```
 
-Tests run the script as a process, with temporary folders and local bare repos as remotes (`test/support.ts`). They use neither the network nor your git config. The one exception is `test/skills.test.ts`, which reads the plugin's own skills and agents. Herdr's programs are faked: with `FACTORY_HERDR` set, the script runs `node <that file> <hc|herdr-app> <args...>` instead, and every test sets it. `test/herdr-stand-in.mjs` keeps the terminals and tabs that are opened, so a test says only what is special about them. `test/builds.ts` makes a Feature that is ready to build and plays its Implementer. `npx vitest run --shard=1/2` and `--shard=2/2`, run at the same time, make the suite quicker.
+Tests run the script as a process, with temporary folders and local bare repos as remotes (`test/support.ts`). They use neither the network nor your git config. The one exception is `test/skills.test.ts`, which reads the plugin's own skills and agents. Herdr's programs are faked: with `FACTORY_HERDR` set, the script runs `node <that file> <hc|herdr-app> <args...>` instead, and every test sets it. `test/herdr-stand-in.mjs` keeps the terminals and tabs that are opened, so a test says only what is special about them. `test/builds.ts` makes a Feature of one or more repos that is ready to build and plays its Implementers. `npx vitest run --shard=1/2` and `--shard=2/2`, run at the same time, make the suite quicker.
