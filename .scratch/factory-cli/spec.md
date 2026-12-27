@@ -278,7 +278,7 @@ At most three Tickets are under way at once, which also limits the Reviewers. A 
 ### Hooks
 
 - Init puts the hooks and the permission rules in the settings of the Feature folder, for the Orchestrator. The script gives each tab its own settings at launch, which name its role and Ticket, so that the hook does not have to guess who is calling. No other session has them.
-- The hook refuses, for every role: `git push` and its variants, and changing the state file.
+- The hook refuses, for every role: `git push` and its variants, and changing the state file. For the Orchestrator also: changes in the clones, the worktrees, and `.claude/` of the Feature folder, which holds its own hook and the "ask" rules.
 - For every role but the Orchestrator: the commands that stand for a decision of the user.
 - For an Implementer and deslop: edits outside the worktree and the Ticket's report folder. While their Ticket is Paused or Stopped: every tool except reading.
 - For a Reviewer: edits outside the Ticket's report folder, and commands that change files or branches.
