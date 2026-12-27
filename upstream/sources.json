@@ -50,6 +50,26 @@
     "change": "Without an issue tracker it points to /factory:init and not to the author's setup command, which the plugin does not have."
   },
   {
+    "skill": "tdd",
+    "repo": "mattpocock/skills",
+    "path": "skills/engineering/tdd",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "version": "1.3.2",
+    "licence": "MIT",
+    "licenceFile": "licenses/mattpocock-skills.txt",
+    "change": "It no longer names the codebase-design and code-review skills, which the plugin does not have."
+  },
+  {
+    "skill": "diagnosing-bugs",
+    "repo": "mattpocock/skills",
+    "path": "skills/engineering/diagnosing-bugs",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "version": "1.3.2",
+    "licence": "MIT",
+    "licenceFile": "licenses/mattpocock-skills.txt",
+    "change": "Nothing."
+  },
+  {
     "skill": "spec-comprehension",
     "repo": "google/elephant-goldfish-model",
     "path": "agents/comprehension.md",
@@ -78,6 +98,10 @@
   },
   {
     "skill": "goldfish",
+    "origin": "the plugin's own"
+  },
+  {
+    "skill": "build",
     "origin": "the plugin's own"
   }
 ]

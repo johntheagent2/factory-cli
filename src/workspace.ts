@@ -187,3 +187,59 @@ export function commitOnly(
   if (changed.length > 0) literal(folder, 'commit', '-m', message, '--only', '--', ...changed);
   return literal(folder, 'log', '-1', '--format=%H', '--', ...all);
 }
+
+export const ticketBranchOf = (feature: string, ticket: string) => `factory/${feature}/${ticket}`;
+
+/** A worktree of the clone on a new branch from `from`, or the one that is there already. */
+export function addWorktree(clonePath: string, folder: string, branch: string, from: string): void {
+  if (existsSync(resolve(folder, '.git'))) return;
+  git(clonePath, 'worktree', 'prune');
+  if (hasBranch(clonePath, branch)) git(clonePath, 'worktree', 'add', folder, branch);
+  else git(clonePath, 'worktree', 'add', '--no-track', '-b', branch, folder, from);
+}
+
+export const commitOf = (clonePath: string, ref: string) => git(clonePath, 'rev-parse', '--verify', `${ref}^{commit}`);
+
+/** What the worktree holds that is not committed, untracked files included, a line for each file. */
+export const uncommitted = (worktree: string) => git(worktree, 'status', '--porcelain', '--untracked-files=all');
+
+/** How many commits the branch checked out there has that `from` lacks, those of merges from it not counted. */
+export const commitsBeyond = (worktree: string, from: string) =>
+  Number(git(worktree, 'rev-list', '--count', '--no-merges', `${from}..HEAD`));
+
+const merging = (worktree: string) => lineOrNull(worktree, 'rev-parse', '--verify', '--quiet', 'MERGE_HEAD') !== null;
+
+/** Ends a merge that was left unfinished, as by a command that was ended. */
+export function abortMerge(worktree: string): void {
+  if (merging(worktree)) git(worktree, 'merge', '--abort');
+}
+
+/** Merges the commit into what is checked out. On a conflict nothing changes, and the files in conflict are returned. */
+export function mergeInto(worktree: string, commit: string, message: string): string[] {
+  try {
+    git(worktree, 'merge', '--no-edit', '-m', message, commit);
+    return [];
+  } catch (error) {
+    if (!merging(worktree)) throw error;
+    const conflicts = paths(worktree, 'diff', '--name-only', '--diff-filter=U', '-z');
+    abortMerge(worktree);
+    return conflicts;
+  }
+}
+
+export const contains = (clonePath: string, branch: string, commit: string) => isAncestor(clonePath, commit, `refs/heads/${branch}`);
+
+/**
+ * Puts a merge commit on the branch, without checking it out, whose content is that of `commit`, which has `onto` merged
+ * into it. False, with nothing changed, when the branch is no longer at `onto`.
+ */
+export function mergeCommit(clonePath: string, branch: string, onto: string, commit: string, message: string): boolean {
+  const merged = git(clonePath, 'commit-tree', `${commit}^{tree}`, '-p', onto, '-p', commit, '-m', message);
+  try {
+    git(clonePath, 'update-ref', `refs/heads/${branch}`, merged, onto);
+    return true;
+  } catch (error) {
+    if (commitOf(clonePath, `refs/heads/${branch}`) !== onto) return false;
+    throw error;
+  }
+}

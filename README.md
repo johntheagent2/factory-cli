@@ -14,8 +14,9 @@ To try it in one session: `claude --plugin-dir <this folder>`.
 | `/factory:grill-with-docs` | Interviews you with recommended answers, and writes terms to `docs/GLOSSARY.md` and lasting decisions to `docs/adr/` |
 | `/factory:to-spec` | Writes the Spec to `docs/spec.md` from the conversation |
 | `/factory:goldfish [document]` | Has the Spec reviewed by two agents that never saw the conversation, and shows you what was done with each finding |
+| `/factory:build` | Makes your session the Orchestrator: it starts the Build, keeps it going and tells you what waits for you |
 
-The last three are typed in the Feature folder. `grill-with-docs` runs on `/factory:grilling` and `/factory:domain-modeling`, and `/factory:research` reads up on a question.
+All but `init` are typed in the Feature folder. `grill-with-docs` runs on `/factory:grilling` and `/factory:domain-modeling`, and `/factory:research` reads up on a question.
 
 ## The Goldfish
 
@@ -70,11 +71,14 @@ It does nothing while `skills/` or `upstream/` have uncommitted changes, when an
 | `confirm-repo <name> (--change \| --read-only) (--git-network \| --no-git-network) [--install=..] [--typecheck=..] [--test=..]` | Records what you confirmed for one repo. It replaces all of it: a command left out is none |
 | `prove` | Fetches each repo, fast-forwards its main branch, runs the recorded commands on it and records the result. Exits non-zero while the Build cannot start |
 | `open` | Opens a Herdr tab named after the Feature, in the space of the terminal it is run from, in the Feature folder, running `claude --plugin-dir <plugin>`. The window goes over to it. Without a reachable Herdr it refuses and says how to start `claude` by hand |
-| `status` | Shows the repos, what stops the Build from the setup, and for each document whether it is missing, not approved, approved, or lapsed and why |
+| `status` | Shows the repos, what stops the Build from the setup, for each document whether it is missing, not approved, approved, or lapsed and why, and once the Build has started every Ticket |
 | `show <spec\|design\|breakdown>` | Prints the files of the document, what changed since its last approval, everything that would make an approval refused, and a fingerprint of the content |
 | `approve <spec\|design\|breakdown> <fingerprint>` | Your approval of what `show` printed. It commits exactly the files of that document and records the commit |
+| `build` | Starts the Build with the Tickets of the approved breakdown. On a Build that has started it changes nothing |
+| `next` | Does everything that is due, ends, and prints where every Ticket stands and whom it waits for |
+| `report-done <file>` | The Implementer's, run in its worktree: hands over the report in its report folder |
 
-`confirm-repo` and `prove` can be run again at any time before the Build.
+`confirm-repo` and `prove` can be run again at any time before the Build. Once it has started they are refused.
 
 ## Rules
 
@@ -86,6 +90,38 @@ It does nothing while `skills/` or `upstream/` have uncommitted changes, when an
 - **`prove` proves the remote's main branch.** It first fetches it, fast-forwards the clone's main branch and moves the integration branch with it, so a main branch that was fixed on the remote needs no new `init`. It refuses a repo, leaves both branches as they were and drops its earlier result when the fetch fails, when the clone cannot be fast-forwarded, or when either branch has commits of its own. The other repos are still proven.
 - **One `prove` at a time.** Commands recorded while it runs are not marked as proven.
 - A refusal goes to stderr, says why and what to do instead, and exits non-zero.
+
+## The Build
+
+`build` refuses without the three approvals, or while a repo's commands are not proven. It reads the Tickets from the approved commit.
+
+A Ticket is `waiting` for its dependencies, `ready`, `running` or `merged`. While running it has a Step:
+
+| Step | What happens |
+|---|---|
+| build | `next` makes the worktree `worktrees/<ticket>` on the branch `factory/<name>/<ticket>`, from the integration branch, and opens a tab with an Implementer in it. It builds and runs `report-done` |
+| checks | `next` merges the integration branch into the Ticket's branch, in its worktree, and runs install, typecheck and test there |
+| merge | `next` puts a merge commit on the integration branch, without checking it out, if that branch is still the commit the checks ran on. Otherwise the checks run again. Then it closes the tab. The worktree stays |
+
+- **One Ticket is under way at a time**, in the order of the dependencies.
+- **A failure stops the Ticket where it is.** Failed checks, a conflict or a worktree with uncommitted changes are shown with their output, `next` leaves the Ticket alone, and it keeps its place. No command sends it back to the Implementer yet.
+- **While a document is not approved as it is**, nothing starts or merges, and `next` says why.
+- **`next` can be run at any time.** With nothing new it changes nothing, and two at once do not do the same thing twice. A command that was ended is done again, or recognised as done. A check holds no lock, and its result moves nothing on if the Ticket or its branch moved meanwhile.
+- **`report-done` refuses** work that is not committed, a branch without a commit of its own, a file outside the report folder `reports/<ticket>/`, and a report without the section `## Choices made alone`, which may say "None". After a report the script sends the Orchestrator one line. The report counts also when that fails.
+- **The Orchestrator** is the Herdr terminal that last ran `build` or `next`. Tabs open in its space.
+- **A tab is closed** after the merge, only if the script opened it and every terminal in it was started by the script.
+- **`status` and `next` name a session** that is at a prompt, has failed, has ended, or finished its turn without a report. The first time, Claude Code asks in the tab whether to trust the clone. The script never answers it.
+
+## The sessions of Implementers
+
+An Implementer is a Claude session in a tab named after its Ticket, which takes no focus. `agents/implementer.md` gives its model, effort, tools and instructions. Its first message holds only pointers: the approved Spec, design and Ticket, the repo's commands, its report folder and the command to report with. It gets the plugin and the instructions of its repo, and nothing of your own setup:
+
+| | |
+|---|---|
+| Command line | `--setting-sources project`, `--strict-mcp-config`, `--plugin-dir`, `--permission-mode auto`, `--tools`, `--session-id`, `--add-dir` for the report folder |
+| Its settings, `sessions/<ticket>-implementer.json` | No memory, attribution, connectors, synced or bundled skills, or waiting at a usage limit. No instruction files of yours, of the folders above the worktree, or of the clones and `docs/`. Writes outside the worktree and the report folder are refused, `docs/` and the clones are read without asking, and `git push` is denied. No background tasks. `FACTORY_FOLDER`, `FACTORY_ROLE` and `FACTORY_TICKET` say which session it is |
+
+What the command line and the settings cannot do, unlike the factory: the session's environment is that of Herdr, so `ANTHROPIC_*` and `CLAUDE*` variables set there reach it, and it signs in as you do. Git's network access is not turned off yet.
 
 ## Your decisions
 
@@ -134,10 +170,12 @@ The breakdown is refused for a line that cannot be read, a cycle, a name that is
 ├── .claude/             the settings, with the "ask" rules
 ├── docs/                the documents
 ├── <repo>/              a clone, on its main branch
-└── worktrees/           the worktrees of the Tickets
+├── worktrees/           the worktrees of the Tickets
+├── reports/             the report folder of each Ticket
+└── sessions/            the settings and instructions of each agent's session
 ```
 
-The folder is a git repo of its own that ignores the clones, the worktrees and the state file. The code repos get no files of the workflow. Deleting the folder removes all of a Feature.
+The folder is a git repo of its own that ignores the clones, the worktrees, the reports, the sessions and the state file. The code repos get no files of the workflow. Deleting the folder removes all of a Feature.
 
 Only one command at a time reads and writes the state. It holds `factory-state.json.lock` for that moment only, never while a clone or a check runs, and a lock whose process is gone is taken over.
 
@@ -149,4 +187,4 @@ npm run typecheck
 npm test
 ```
 
-Tests run the script as a process, with temporary folders and local bare repos as remotes (`test/support.ts`). They use neither the network nor your git config. The one exception is `test/skills.test.ts`, which reads the plugin's own skills and agents. Herdr's programs are faked: with `FACTORY_HERDR` set, the script runs `node <that file> <hc|herdr-app> <args...>` instead, and every test sets it.
+Tests run the script as a process, with temporary folders and local bare repos as remotes (`test/support.ts`). They use neither the network nor your git config. The one exception is `test/skills.test.ts`, which reads the plugin's own skills and agents. Herdr's programs are faked: with `FACTORY_HERDR` set, the script runs `node <that file> <hc|herdr-app> <args...>` instead, and every test sets it. `test/herdr-stand-in.mjs` keeps the terminals and tabs that are opened, so a test says only what is special about them. `test/builds.ts` makes a Feature that is ready to build and plays its Implementer. `npx vitest run --shard=1/2` and `--shard=2/2`, run at the same time, make the suite quicker.
