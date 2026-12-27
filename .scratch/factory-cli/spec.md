@@ -126,7 +126,7 @@ Where this differs from the factory's glossary:
 58. As a user, I want nothing resumed before I approve, so that no agent builds on a draft.
 59. As an Implementer, I want to be told what changed when I resume, so that I can adapt what I have.
 60. As a user, I want work that is already merged and now wrong to be put right by a new Ticket in the Amendment, so that history is not rewritten.
-61. As a user, I want a Breaking Change or Default Change that the design does not list to come to me as a Blocker, so that nobody is broken by surprise.
+61. As a user, I want a Breaking Change or Default Change that the design does not list to come to me as a Blocker, so that nobody is broken by surprise. One that only the final review finds is a note that I see before I approve the diff, as no Ticket is left to pause.
 62. As a user, I want a Ticket under several Blockers to wait for all of them, so that it does not resume too early.
 
 ### Interruptions
@@ -155,6 +155,10 @@ Where this differs from the factory's glossary:
 78. As a user, I want a Reviewer unable to change code, so that a review stays a review.
 79. As a user, I want only my own confirmation to count as an approval, so that no agent approves its own work.
 80. As a user, I want none of these hooks and rules in my other Claude sessions, so that my normal work is unaffected.
+
+### Upkeep
+
+81. As a user, I want to update the pinned skills from their originals with one command that shows me what changed, so that I get improvements without being surprised by them.
 
 ## Implementation Decisions
 
@@ -215,7 +219,7 @@ The factory's prompts for the Implementer, deslop, the design and the drafting o
 
 - There are five: Spec, design, breakdown, each Amendment, and each repo's final diff.
 - An approval records the commit it was given for. Before the Build, a changed document needs its approval again, and so do the later ones that rest on it. During the Build, approving an Amendment approves the new Baseline as a whole. If a document changes in any other way, nothing starts or merges until it is approved again or put back. For a final diff, a change of the diff's content makes it lapse.
-- The script's approval commands are under an "ask" permission rule in the Feature folder, so that Claude Code asks the user in every permission mode. So are the other decisions of the user: the answer that settles a Blocker, the roles and commands of the repos, and starting a Ticket over. The guard refuses all of them in every other session of the workflow.
+- The script's approval commands are under an "ask" permission rule in the Feature folder, so that Claude Code asks the user in every permission mode. So are the other decisions of the user: the answer that settles a Blocker, the roles and commands of the repos, and starting a Ticket over. The rule matches the command anywhere in a line, because one that starts with the program is passed by `bash -c "..."`. The guard refuses all of them in every other session of the workflow.
 - Approving a document commits exactly what the user was shown.
 
 ### Life of a Ticket
@@ -247,7 +251,9 @@ At most three Tickets are under way at once, which also limits the Reviewers. A 
 - Agents report through the script, never by prose that somebody has to interpret. They write the text of a report to a folder kept for that Ticket's reports and give the script its path. Text inside a shell command would be read by the guard as commands: a finding that mentions `git push` is refused by the factory's guard.
 - The script sends the Orchestrator one line, so that it wakes up. That line can be lost while the Orchestrator waits at a prompt, so it runs `next` after every decision of the user.
 - While agents work, the Orchestrator waits in the background for news from Herdr. The script's status names every session that is stuck at a prompt, has failed or has ended.
-- The script starts sessions with `hc`, set to outlive the Orchestrator and labelled with the Herdr space, which gives each a tab there. `herdr-app` is used to find the space and to close tabs.
+- The script starts sessions with `hc`, set to outlive the Orchestrator and labelled with the Herdr space, which gives each a tab there. `herdr-app` is used to find the space, and to name and close tabs.
+- Claude Code asks once for each clone whether to trust it, in the first session in one of its worktrees. The script does not answer for the user. It reports the tab as waiting for them, and the session carries on with its first message after the answer.
+- Every session carries a label of its Feature. An Orchestrator that replaced another is not told about the sessions the first one started, so it follows them by that label.
 - The script closes only tabs it opened, and not one that holds a terminal it did not start.
 
 ### Blockers and Amendments
@@ -272,12 +278,13 @@ At most three Tickets are under way at once, which also limits the Reviewers. A 
 ### Hooks
 
 - Init puts the hooks and the permission rules in the settings of the Feature folder, for the Orchestrator. The script gives each tab its own settings at launch, which name its role and Ticket, so that the hook does not have to guess who is calling. No other session has them.
-- The hook refuses, for every role: `git push` and its variants, and changing the state file.
+- The hook refuses, for every role: `git push` and its variants, and changing the state file. For the Orchestrator also: changes in the clones, the worktrees, and `.claude/` of the Feature folder, which holds its own hook and the "ask" rules.
 - For every role but the Orchestrator: the commands that stand for a decision of the user.
 - For an Implementer and deslop: edits outside the worktree and the Ticket's report folder. While their Ticket is Paused or Stopped: every tool except reading.
 - For a Reviewer: edits outside the Ticket's report folder, and commands that change files or branches.
 - A refusal says what is refused, why, and what to do instead.
 - A call the guard cannot read is refused. The hook is set to block when it fails or times out.
+- A second hook runs when a session in a tab ends its turn. If its Ticket still waits for it, the script tells the Orchestrator, because Herdr reports prompts, errors and exits but not that. It never keeps a session from stopping.
 - These are guardrails against mistakes. A script or an indirect command can get past them.
 
 ### Skills
@@ -292,7 +299,8 @@ At most three Tickets are under way at once, which also limits the Reviewers. A 
 
 - Where a pinned skill calls another, it calls the pinned one. No pinned skill names a skill, agent or command that the plugin does not have, so that the plugin works in a Claude Code with nothing else installed.
 - The skills are copies and not a dependency on their authors' plugins, because some are changed here, and so that one install is enough.
-- A file lists each skill's source, version, licence and changes.
+- A file lists each skill's source, version, licence and changes. The changes are kept apart from the untouched original.
+- Pinned skills are updated only by a command that the user runs. It shows what changed in the original, puts the changes made here back on top, stops where the two clash, runs the tests, and keeps the result only when the user approves. The four Goldfish reviews are too different from their originals for that, so for them it only says that the original changed.
 - `goldfish` runs the reviews that fit the document: comprehension and zoom-out for the Spec, risks for the design, readiness, with coverage, for the breakdown. Each runs in a fresh subagent that is given the document and not the conversation.
 
 ## Testing Decisions
@@ -334,7 +342,7 @@ At most three Tickets are under way at once, which also limits the Reviewers. A 
 
 ### To confirm early
 
-The design rests on these, and the documentation does not settle them. The first Tickets that touch them should try them for real:
+The design rests on these, and the documentation does not settle them. Ticket 01 tried them on 2026-12-27; `docs/research/herdr-and-claude-code.md` has what was seen. All hold, except that 3 needs a rule that matches anywhere in the line, and that for 6 Claude Code does ask, once for each clone:
 
 1. A tab opened with a label takes no focus, and a session set to outlive the Orchestrator still tells it when it is stuck, fails or ends. The manuals describe the label, the option and the news, but not all three together.
 2. Settings in the Feature folder do not reach sessions in the clones and worktrees below it, or do no harm there.
