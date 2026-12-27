@@ -6,7 +6,7 @@
 
 **Blocked by:** 04 (Interview, Spec and Goldfish review)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] The command names each pinned skill whose original has changed since its recorded version, looking at all of the skill's files, and changes nothing by that alone
 - [ ] For each one the user sees what changed in the original
