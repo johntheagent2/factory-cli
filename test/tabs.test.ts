@@ -84,7 +84,7 @@ describe('a session that may need somebody', () => {
     expect(await stands({ status: { state: 'error', msg: 'no such model' } })).toContain('failed: no such model');
     expect(await stands({ status: { state: 'done' } })).toContain('finished its turn without a report');
     expect(await stands({ state: 'finished' })).toContain('has ended without a report');
-    expect(await run('next')).toContain('has ended without a report');
+    expect(await run('next')).toContain('opened a tab for its Implementer');
     fake.answer('hc get', { code: 1, output: 'no core' });
     expect(await run('status')).toContain('could not be asked');
   });

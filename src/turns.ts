@@ -3,7 +3,7 @@
  * session that ends its turn without handing over would hold its Ticket up unseen. It never keeps the session from
  * stopping: whatever goes wrong, it says nothing and exits 0.
  */
-import { findFeatureFolder, readState } from './state.ts';
+import { findFeatureFolder, readState, updateState, type AgentRole } from './state.ts';
 import * as herdr from './herdr.ts';
 
 /** The Step at which a Ticket waits for the session of a role, and what to tell the Orchestrator when its turn ends. */
@@ -19,8 +19,17 @@ export async function turnEnded(
 ): Promise<number> {
   try {
     const session = Object.hasOwn(waits, role) ? waits[role as keyof typeof waits] : undefined;
-    const state = await readState(findFeatureFolder(String(folder)));
+    const feature = findFeatureFolder(String(folder));
+    const state = await readState(feature);
     const ticket = state.tickets.find((each) => each.name === name);
+    const own = ticket?.sessions[role as AgentRole];
+    // Of one opened again it shows that it can be resumed, should it end.
+    if (own && !own.turned && (own.resumed || own.anew)) {
+      await updateState(feature, (now) => {
+        const current = now.tickets.find((each) => each.name === name)?.sessions[role as AgentRole];
+        if (current) current.turned = true;
+      });
+    }
     const over = (role === 'deslop' && ticket?.deslop?.outcome !== null) || (role === 'reviewer' && !ticket?.review?.reading);
     if (session && ticket?.state === 'running' && ticket.step === session.step && !over && state.orchestrator) {
       herdr.send(state.orchestrator, `${name}: ${session.told}. Run "next".`);

@@ -6,6 +6,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { needOf, type Need } from './attention.ts';
 import * as herdr from './herdr.ts';
+import { planFor } from './reopen.ts';
 import { impactsDue } from './impact.ts';
 import { deslopMinutes, type Due } from './lifecycle.ts';
 import { baselineProblems, dueNow, isStuck, nextKey } from './next.ts';
@@ -34,7 +35,7 @@ function toDo(role: AgentRole, { kind }: Need, resent: boolean): string {
   return bySelf || (kind === 'lost' && !resent) ? 'Run "next".' : 'Tell the user.';
 }
 
-function sessionNews(state: State, ticket: Ticket, role: AgentRole, seen: Seen): void {
+function sessionNews(folder: string, state: State, ticket: Ticket, role: AgentRole, seen: Seen): void {
   const session = ticket.sessions[role]!;
   const { name } = ticket;
   const about = `${name}: its session in the tab "${tabName(name, role)}"`;
@@ -46,7 +47,12 @@ function sessionNews(state: State, ticket: Ticket, role: AgentRole, seen: Seen):
     return;
   }
   // A short silence is nothing, and while the Build is paused sessions are to be quiet.
-  if (need && !(need.kind === 'idle' && (!need.long || state.paused))) {
+  if (need?.kind === 'ended' && role !== 'deslop' && planFor(session)) {
+    // It is nothing for the user. Nothing is opened while the Build is paused or a document is not approved.
+    const quiet = state.nexts.some(isAlive) || Boolean(state.paused) || baselineProblems(folder, state).length > 0;
+    const line = `${name}: "next" has something to do, to open the session in the tab "${tabName(name, role)}" again. Run "next".`;
+    seen.items.push({ key: `${session.terminal} ended`, line, quiet });
+  } else if (need && !(need.kind === 'idle' && (!need.long || state.paused))) {
     const resent = Boolean(session.resent);
     seen.items.push({
       key: `${session.terminal} ${need.kind}${need.kind === 'lost' && resent ? ' again' : ''}`,
@@ -119,7 +125,7 @@ function look(folder: string, state: State): Seen {
   }
   if (allMerged(state)) seen.items.push({ key: 'merged', line: 'Every Ticket is merged.' });
   for (const ticket of state.tickets) {
-    for (const role of Object.keys(ticket.sessions) as AgentRole[]) sessionNews(state, ticket, role, seen);
+    for (const role of Object.keys(ticket.sessions) as AgentRole[]) sessionNews(folder, state, ticket, role, seen);
   }
   seen.items.push(...impactNews(folder, state), ...nextNews(folder, state));
   return seen;

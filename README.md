@@ -154,7 +154,7 @@ A Ticket is `waiting` for its dependencies, `ready`, `running`, `paused`, `stopp
 - **While a document is not approved as it is**, nothing starts or merges, and `next` says why.
 - **`next` can be run at any time.** With nothing new it changes nothing, and two at once do not do the same thing twice: the second leaves what the first has in hand, says so, and does what is in nobody's hands. They also add worktrees to a clone one after the other. A command that was ended is done again, or recognised as done. A check holds no lock, and its result moves nothing on if the Ticket or its branch moved meanwhile.
 - **`report-done` refuses** work that is not committed, a branch without a commit of its own, a file outside the report folder `reports/<ticket>/`, and a report without the section `## Choices made alone`, which may say "None". After a report the script sends the Orchestrator one line. The report counts also when that fails.
-- **The Orchestrator** is the Herdr terminal that last ran `build` or `next`. Tabs open in its space.
+- **The Orchestrator** is the Herdr terminal that last ran `build` or `next`. Tabs open in its space. See [Carrying on](#carrying-on).
 - **A tab is closed** after the merge, only if the script opened it and every terminal in it was started by the script.
 - **`status` and `next` name a session** that the Ticket waits for and that is at a prompt, has failed, has ended, or finished its turn without handing over. See [Sessions that are stuck](#sessions-that-are-stuck).
 - **A turn that ends is told to the Orchestrator.** Herdr does not tell it, so each session in a tab has a `Stop` hook. While the Ticket waits for that session, it sends one line with the Ticket and `Run "next"`, for an Implementer also that you may be needed in its tab. It never keeps the session from stopping, also when Herdr or the state cannot be reached. Interrupting a session runs no `Stop` hook.
@@ -177,13 +177,15 @@ A pause is of the whole Build and is no state of a Ticket: each keeps its state 
 | No status for more than a minute after its start, with no turn yet | It waits for you in its tab. Claude Code asks so whether to trust the report folder, when it was never started in the Feature folder |
 | Idle for more than a minute, with no turn yet | It never got its first message. `next` sends it again, once for each session. After that it is for you |
 | Idle, after a turn | It was interrupted, and goes on when somebody writes in its tab. That alone drops no deslop: the 20 minutes do |
-| Failed, ended, or finished its turn without handing over | You read in its tab what it needs. A deslop is dropped by `next` |
+| Ended | `next` opens it again, see [Carrying on](#carrying-on). A deslop is dropped and done again |
+| Failed, or finished its turn without handing over | You read in its tab what it needs. A deslop is dropped by `next` |
 
 ## News
 
 `news` is how the Orchestrator hears of things without you asking. It runs in the background, and its end wakes the Orchestrator. It looks every 3 seconds and ends as soon as there is something new, with a line for each:
 
-- a session at a prompt, failed, ended, or that ended its turn without handing over; one that has been idle for more than a minute, not while the Build is paused; a deslop that has run for more than 20 minutes
+- that `next` has a session to open again, as it ended
+- a session at a prompt, failed, ended and left to you, or that ended its turn without handing over; one that has been idle for more than a minute, not while the Build is paused; a deslop that has run for more than 20 minutes
 - that `next` has something to do and no `next` runs, such as after a line that was lost
 - that a Ticket waits for an [Impact check](#impact-checks) and no `next` runs, once for each check id, not while the Build is paused or a document is not approved. A check that `next` has printed counts as told
 - that every Ticket is merged, or that the Build is paused
@@ -195,7 +197,8 @@ Each is told once. The state keeps what was told, and it is told again only afte
 - **Deslop is a session of its own**, new each time, with `agents/deslop.md` and the pinned `deslop` skill (Sonnet, medium). Its first message names the Ticket's diff against the integration branch, the repo's commands and `deslop-done`. Its commits are its own: the script records the commit before it and the one after.
 - **`deslop-done` is refused** while something is not committed, when commits of the work are missing from the branch, and when no deslop is expected.
 - **Its tab is closed as soon as it is over**, by the rules that hold for the Implementer's.
-- **It fails** when its session ended, failed or finished its turn without `deslop-done`, or when `next` finds that it has run for more than 20 minutes. Its tab is closed first, and only then is the worktree put back to the commit before it, untracked files that are not ignored included. The Ticket goes on without it. While the tab cannot be closed, the Ticket waits. A session at a prompt is not a failure, however long it takes: `status` names it.
+- **One whose session ended** was cut short: it is discarded as below and done again, once until a `deslop-done`. When that one ends too, the Ticket goes on without it.
+- **It fails** when its session ended for the second time, failed or finished its turn without `deslop-done`, or when `next` finds that it has run for more than 20 minutes. Its tab is closed first, and only then is the worktree put back to the commit before it, untracked files that are not ignored included. The Ticket goes on without it. While the tab cannot be closed, the Ticket waits. A session at a prompt is not a failure, however long it takes: `status` names it.
 - **Its commits are dropped** when the checks fail, or the integration branch conflicts, with them on top. The script goes back to the commit before deslop, merges the integration branch again and checks once more. If that passes, the commits stay dropped, no fix attempt is taken and deslop is not done again. If that fails too, the Implementer is sent this second failure, of its own work, and deslop runs again after its next report.
 - **Once the Implementer has committed on top of deslop's commits** they cannot be dropped, and a failure is the Implementer's. A fix of such a failure goes straight to the checks.
 - **A worktree with changes that are not committed** gets no deslop until the Implementer has dealt with them, as dropping deslop would remove them.
@@ -221,7 +224,7 @@ Each is told once. The state keeps what was told, and it is told again only afte
 - **A Ticket has three**, over checks and conflicts together. The count is in the state, so a new Orchestrator goes on with it. Only a failure that was sent takes one: a check that was cut short, or that ran again because the integration branch moved, takes none unless it fails.
 - **The failure after the third is not sent.** `next` raises a [Blocker](#blockers) in the name of the Ticket, with the failure as evidence. Your answer gives it three new attempts. A worktree that is not on the Ticket's branch is never sent, and raises a Blocker at once, whose answer gives none.
 - **The message** says that it is from the factory's script, which attempt it is, the command and the last 20 lines of its output (or the files in conflict and the branch to merge, or the files that are not committed), and where the kept output is: `reports/<ticket>/failure-<n>.txt`, with the last 4000 characters.
-- **A failure that cannot be sent is kept** and takes no attempt: Herdr refused, or the session has ended or is at a prompt. `next` says why, and a later `next` tries again. An ended session is not opened again yet.
+- **A failure that cannot be sent is kept** and takes no attempt: Herdr refused, or the session has ended or is at a prompt. `next` says why, and a later `next` tries again. An ended session is opened again with the failure in its first message, which takes the attempt.
 - A `next` that is ended while it sends, sends again. A `report-done` that arrives first counts as the answer to it.
 
 ## Blockers
@@ -233,7 +236,7 @@ An Implementer that finds a problem it may not settle writes a file with the sec
 - **Paused, stopped and held Tickets take no place.** The others carry on. Committed, uncommitted and untracked work stays as it is.
 - **The guard** refuses every tool of a paused or stopped Ticket's session but `Read`, `Glob` and `Grep`, saying which Blocker it waits for. It reads the state file for that, tries again for two seconds if it cannot, and then refuses the call.
 - **`status`** lists the open Blockers with their Ticket and who waits for them.
-- **`answer`** settles a Blocker and leaves the Spec, design and Tickets as they are. A Ticket under several Blockers waits for all of them. One that had begun waits for a free place, and `next` then tells its Implementer, in the session it has, each problem and answer. It goes on at build, also if it had reported, and its earlier report and checks no longer count. A Ticket that was held, or stopped before it had a session, finds the problems and answers in its first message ("Before you started, this was settled: ..."). `report-done` is refused until the answers are sent. A session that has ended is not opened again yet, and keeps the answer unsent.
+- **`answer`** settles a Blocker and leaves the Spec, design and Tickets as they are. A Ticket under several Blockers waits for all of them. One that had begun waits for a free place, and `next` then tells its Implementer, in the session it has, each problem and answer. It goes on at build, also if it had reported, and its earlier report and checks no longer count. A Ticket that was held, or stopped before it had a session, finds the problems and answers in its first message ("Before you started, this was settled: ..."). `report-done` is refused until the answers are sent. A session that has ended is opened again when its Ticket goes on, with the answers in its message.
 
 ## Impact checks
 
@@ -256,6 +259,18 @@ A Blocker that a plain answer cannot settle changes the Baseline. `answer` is re
 - **`approve amendment`** refuses a draft that is not what was proposed under that fingerprint, and a document in `docs/` that was changed otherwise. It commits the changed documents only, approves Spec, design and breakdown as of that commit, reads the Tickets again and settles the Blocker. If it was ended between the commit and the state, run it again: it makes no second commit.
 - **Tickets keep** their state, session, attempts and work, and get the new dependencies, Contracts and criteria. New Tickets are added, held if another open Blocker affects them. Each that waited goes on at build, told the answer and which documents changed.
 - **`start-over`** takes a paused or stopped Ticket, or one that had begun and waits to go on. All its work, uncommitted and untracked files included, is committed to `factory/<feature>/<ticket>-earlier-<n>`. Ignored files are not kept. The tabs of its Implementer, deslop and Reviewer are closed, what deslop did is forgotten, so that it is deslopped again after its next report, its review is forgotten, so that it gets a new Reviewer, and its worktree and branch removed, and are made anew from the integration branch when it goes on, with no attempts used. It keeps its state under open Blockers, and its first message holds their answers. It is refused, with nothing changed, when a tab cannot be closed.
+
+## Carrying on
+
+The Orchestrator, a tab or the script can end at any moment. Run `/factory:build` in a new session: it runs `build`, `status`, `next` and `news`.
+
+- **The new Orchestrator** is whoever ran `build` or `next` last from a terminal. Every line of the script and of the `Stop` hooks goes to it from then on, and `news` tells it all that holds, also what the earlier one was told. Nothing is typed into the old one, and two at once are not guarded against beyond that.
+- **Open tabs** go on as they are.
+- **A session that ended** (`finished`, or unknown to Herdr) while its Ticket waits for it is opened again by `next`: the same Claude session with `--resume`, all the flags it was started with, in a tab of the same name. The old tab is closed if it holds only that terminal. Its message says that it had ended, that its files are as it left them, and all that is owed to it: findings, a failure, answers to Blockers. A fix attempt or Fix round that was sent before is not taken again. A Reviewer that ended in the middle of a reading reads that again.
+- **When it cannot be resumed**, as it ends again before its first turn is over, a new session is started once, with the first message of its role and the note that another had begun. When that ends too, it is yours: `status` and `news` say so, and `next` leaves it alone. A report, a review or a raised Blocker starts the count anew.
+- **Not opened again** are sessions of Paused, Stopped and Held Tickets, which are when their Ticket goes on, nothing while the Build is paused or a document is not approved, and a session that failed, as at a usage limit, which stays with you.
+- **A script that was killed** leaves a state that the next command goes on from. A merge that was recorded is recognised as made or made then, once. A session that was started and not recorded is found by its label. A check is run again and takes no fix attempt. A lock of a process that is gone is taken over.
+- **A damaged state file**, one that is not JSON or lacks what every state has, is refused by every command with its path and what is wrong, and is not written to. Put back an earlier copy, if you have one.
 
 ## A check that is ended
 
@@ -352,7 +367,7 @@ The breakdown is refused for a line that cannot be read, a cycle, a name that is
 
 The folder is a git repo of its own that ignores the clones, the worktrees, the reports, the sessions, the drafts, what `archify` works in (`.archify/`) and the state file. The code repos get no files of the workflow. Deleting the folder removes all of a Feature.
 
-Only one command at a time reads and writes the state. It holds `factory-state.json.lock` for that moment only, never while a clone or a check runs, and a lock whose process is gone is taken over. A lock of the same kind, `factory-state.json.<repo>.worktrees.lock`, is held while a worktree is added to a clone.
+The state file is indented JSON, to be read. Only one command at a time reads and writes the state. It holds `factory-state.json.lock` for that moment only, never while a clone or a check runs, and a lock whose process is gone is taken over. A lock of the same kind, `factory-state.json.<repo>.worktrees.lock`, is held while a worktree is added to a clone.
 
 ## Working on the plugin
 

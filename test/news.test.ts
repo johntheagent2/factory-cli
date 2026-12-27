@@ -83,7 +83,7 @@ describe('news', () => {
 
     const said = await news(folder, fake);
 
-    expect(said).toContain('01-a: its session in the tab "01-a" has ended without a report');
+    expect(said).toContain('01-a: "next" has something to do, to open the session in the tab "01-a" again');
     expect(said).toContain('02-b: its session in the tab "02-b" finished its turn without a report');
   });
 

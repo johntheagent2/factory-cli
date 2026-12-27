@@ -17,12 +17,14 @@ import {
   type Commands,
   type Failure,
   type Job,
+  type Session,
   type State,
   type Ticket,
 } from './state.ts';
 import * as workspace from './workspace.ts';
-import { labelsOf, plugin, reportsOf, reviewerPointers, sessionArgv, tabName, worktreeOf } from './sessions.ts';
+import { firstMessageFor, labelsOf, plugin, reportsOf, reviewerPointers, sessionArgv, tabName, worktreeOf } from './sessions.ts';
 import * as herdr from './herdr.ts';
+import { noteEnded, takeOver, terminalOf } from './reopen.ts';
 import { diffIdBetween, impactsDue, impactWaitOf, unreadFor, writeImpactChecks } from './impact.ts';
 import { concerns, raiseBlocker, unsettled, applyBlockers } from './blockers.ts';
 import { deliver, needOf, type Need } from './attention.ts';
@@ -42,6 +44,7 @@ import {
   stepAfterChecks,
   takeRound,
   forgetDeslop,
+  roleAt,
   mergingIn,
   placesTaken,
   settle,
@@ -83,10 +86,6 @@ const ticketNamed = (state: State, name: string) => state.tickets.find((ticket) 
 /** Whether this process still has the Ticket marked for this job. */
 const marked = (ticket: Ticket, kind: Due['kind']) => ticket.job?.kind === kind && ticket.job.pid === process.pid;
 
-/** The role of the agent that a Ticket has at work at this Step. */
-const roleAt = (step: Ticket['step']): AgentRole =>
-  step === 'deslop' ? 'deslop' : step === 'review' ? 'reviewer' : 'implementer';
-
 /** How an agent of a Ticket is spoken of. */
 const agentName: Record<AgentRole, string> = { implementer: 'its Implementer', deslop: 'its deslop', reviewer: 'its Reviewer' };
 
@@ -121,6 +120,8 @@ function claim(state: State, { kind, ticket }: Due): void {
     ticket.sessions.deslop = newSession();
     log(state, `${ticket.name}: opening a tab for its deslop`);
   }
+  // One that is opened again to fix something goes back to build, as when that is sent to it.
+  if (kind === 'open' && ticket.sessions.implementer?.reopen && (ticket.failure || ticket.review?.send)) ticket.step = stepWhenFailed;
   if (kind === 'open' && ticket.step === 'review' && !ticket.sessions.reviewer) {
     ticket.sessions.reviewer = newSession();
     log(state, `${ticket.name}: opening a tab for its Reviewer`);
@@ -181,7 +182,7 @@ async function beginReading(folder: string, name: string): Promise<boolean> {
     if (dirty || head !== ticket.checked?.commit) {
       Object.assign(ticket, { step: stepWhenMoved, checked: null, job: null });
       // One that was to be started for this is started after the checks.
-      if (!ticket.sessions.reviewer?.terminal) delete ticket.sessions.reviewer;
+      if (!ticket.sessions.reviewer?.terminal && !ticket.sessions.reviewer?.reopen) delete ticket.sessions.reviewer;
       log(now, `${name}: its worktree is not as it was checked, so the checks run again before its review`);
       say(name, 'its worktree is not as it was checked, so the checks run again before its review');
       return false;
@@ -194,7 +195,11 @@ async function beginReading(folder: string, name: string): Promise<boolean> {
 
 /** Forgets a session that could not be started, so that a later "next" starts over. */
 function withdraw(ticket: Ticket, role: AgentRole): void {
-  if (role === 'implementer') Object.assign(ticket, { state: 'ready', step: null, job: null, sessions: {} });
+  // One that is to be opened again has its work, and is left as it is.
+  if (ticket.sessions[role]!.reopen) {
+    if (role === 'reviewer' && ticket.review) ticket.review.reading = null;
+    ticket.job = null;
+  } else if (role === 'implementer') Object.assign(ticket, { state: 'ready', step: null, job: null, sessions: {} });
   else if (role === 'reviewer') {
     delete ticket.sessions.reviewer;
     if (ticket.review) ticket.review.reading = null;
@@ -215,7 +220,7 @@ const openSession: Action = async (folder, name, skipped) => {
   let terminal = session.terminal;
   try {
     // A command that was ended may have started the session without recording it.
-    terminal ??= herdr.terminalLabelled('factory.session', session.id) ?? null;
+    terminal = terminalOf(session) ?? null;
   } catch (error) {
     // The mark stays, so that the next "next" looks again before it starts anything.
     skipped.add(name);
@@ -255,11 +260,25 @@ const openSession: Action = async (folder, name, skipped) => {
       if (role === 'reviewer' && !(await beginReading(folder, name))) {
         return;
       }
-      const argv = sessionArgv(folder, now, current, role, session.id);
-      // The answers are the Implementer's to be told.
-      if (role === 'implementer' && current.untold.length > 0) {
-        told = current.untold;
-        argv[argv.length - 1] += `\n\n${settledBefore(folder, now, current).join('\n')}`;
+      const { reopen } = current.sessions[role]!;
+      let argv: string[];
+      if (reopen) {
+        // As it is now, after the reading of a Reviewer began.
+        const latest = await readState(folder);
+        const { message, owes } = reopening(folder, latest, ticketNamed(latest, name), role);
+        // Recorded first, so that it counts also when this command is ended once the session is there.
+        await updateState(folder, (each) => {
+          ticketNamed(each, name).sessions[role]!.reopen!.owes = owes;
+        });
+        closeEarlierTab(name, session);
+        argv = sessionArgv(folder, latest, ticketNamed(latest, name), role, session.id, { resumed: reopen.how === 'resume', message });
+      } else {
+        argv = sessionArgv(folder, now, current, role, session.id);
+        // The answers are the Implementer's to be told.
+        if (role === 'implementer' && current.untold.length > 0) {
+          told = current.untold;
+          argv[argv.length - 1] += `\n\n${settledBefore(folder, now, current).join('\n')}`;
+        }
       }
       const labels = labelsOf(now, current, role, session.id, space);
       // Kept, so that it can be sent again if it is lost.
@@ -288,6 +307,7 @@ const openSession: Action = async (folder, name, skipped) => {
     // Paused while its session was started.
     if (now.paused && current.state !== 'stopped') current.sessions[role]!.pause = { pid: null };
     current.untold = current.untold.filter((number) => !told.includes(number));
+    opened(current, role);
     // Stopped while its session was started.
     if (current.state === 'stopped') current.interrupt = { pid: null };
     log(now, `${name}: ${agentName[role]} runs in terminal ${terminal}`);
@@ -310,6 +330,77 @@ const openSession: Action = async (folder, name, skipped) => {
 };
 
 const firstMessageOf = (folder: string, name: string, role: AgentRole) => join(folder, 'sessions', `${name}-${role}.txt`);
+
+/** Records that a session that was to be opened again is there, and counts what its message told. */
+function opened(ticket: Ticket, role: AgentRole): void {
+  const session = ticket.sessions[role]!;
+  if (!session.reopen) return;
+  const { how, owes } = session.reopen;
+  if (how === 'anew') Object.assign(session, { anew: true, resumed: false });
+  else session.resumed = true;
+  delete session.reopen;
+  delete session.pause;
+  delete session.sentAt;
+  delete session.resent;
+  if (!owes) return;
+  ticket.untold = ticket.untold.filter((number) => !owes.answers.includes(number));
+  // Each does nothing when a report that answers it came first.
+  if (owes.failure) takeAttempt(ticket);
+  if (owes.findings) takeRound(ticket);
+}
+
+/** Closes the tab of the session that ended, unless it holds another terminal. */
+function closeEarlierTab(name: string, { tab: id, earlier }: Session): void {
+  const terminal = earlier?.at(-1);
+  if (!terminal) return;
+  try {
+    const tab = herdr.tabOf({ id, terminal });
+    if (tab && tab.terminals.every((each) => each.terminal === terminal)) herdr.closeTab(tab.id);
+  } catch (error) {
+    say(name, `the tab of the session that ended could not be closed. ${(error as Error).message}`);
+  }
+}
+
+/**
+ * The message a session is opened again with, from the script, with all that is owed to it at this point, and what of that
+ * counts once it is started.
+ */
+function reopening(folder: string, state: State, ticket: Ticket, role: AgentRole) {
+  const anew = ticket.sessions[role]!.reopen!.how === 'anew';
+  const head = [
+    `The factory's script, about your Ticket ${ticket.name}: your session had ended, and this is it again. Your files are as you left them, those not committed too.`,
+  ];
+  const note = `Another session had begun this work and ended. The work is in the worktree, and your report folder ${reportsOf(folder, ticket.name)} may hold notes.`;
+  const owes = { answers: [] as number[], failure: false, findings: false };
+  const before = anew ? [...firstMessageFor(folder, state, ticket, role), '', note] : head;
+  if (role === 'reviewer') {
+    // A new session whose earlier one never handed over has its first message, and nothing to read again.
+    const again = anew && !ticket.review!.read ? [] : readAgain(folder, state, ticket);
+    return { message: [...before, ...again].join('\n'), owes };
+  }
+  const script = join(plugin, 'src/factory.ts');
+  const report = `When you are done and everything is committed, hand over your report: node "${script}" report-done "<your report file>"`;
+  // A new session knows none of the answers the earlier one was told.
+  const answered = anew
+    ? state.blockers.filter((blocker) => blocker.settled && concerns(blocker, ticket.name)).map((blocker) => blocker.number)
+    : [];
+  const untold = [...new Set([...answered, ...ticket.untold])];
+  owes.answers = ticket.untold;
+  owes.findings = Boolean(ticket.review?.send);
+  if (untold.length > 0) {
+    const told = { ...ticket, untold };
+    const answers = anew ? settledBefore(folder, state, told) : settledFor(folder, state, told, 'The documents were changed. Read these again:');
+    before.push(...answers);
+  }
+  if (toSend(ticket)) {
+    owes.failure = true;
+    before.push('', ...messageOf(state, ticket, writeFailure(folder, ticket)).split('\n'));
+  } else if (ticket.sentBack) before.push('', sentBefore(folder, ticket));
+  if (openFindings(ticket).length > 0) {
+    before.push('', `Findings of your Reviewer are open: ${writeFindings(folder, ticket)}`, ...answering(ticket));
+  }
+  return { message: [...before, '', anew ? report : `Go on where you were. ${report}`].join('\n'), owes };
+}
 
 /**
  * Sends each session that never got its first message the message again, once. It is claimed before it is sent, so that
@@ -345,12 +436,14 @@ async function sendLost(folder: string): Promise<void> {
   }
 }
 
+const sessionEnded = 'its session ended';
+
 /** Why the session of a deslop is over without its command, or null while it may still get there. */
 function deslopFailure(terminal: string, startedAt: string): string | null {
   const standing = herdr.standingOf(terminal);
   // What it waits for at a prompt is the user's, however long it takes.
   if (standing?.how === 'blocked') return null;
-  if (standing?.how === 'ended') return 'its session ended';
+  if (standing?.how === 'ended') return sessionEnded;
   if (standing?.how === 'error') return `its session failed: ${standing.message}`;
   if (standing?.how === 'done') return 'its session finished its turn without "deslop-done"';
   const long = Date.now() - Date.parse(startedAt) > deslopMinutes * 60_000;
@@ -373,7 +466,9 @@ const watch: Action = async (folder, name, skipped) => {
     current.job = null;
     // A Stopped one is cut short instead, and done again.
     if (!reason || current.state !== 'running' || current.step !== 'deslop' || current.deslop?.outcome !== null) return false;
-    Object.assign(current.deslop, { outcome: 'dropped', reason, again: false });
+    // One that was cut short by the end of its session is done again, once.
+    const redo = reason === sessionEnded && !current.deslopEnded;
+    Object.assign(current.deslop, { outcome: 'dropped', reason, again: false, redo });
     log(now, `${name}: deslop is dropped, as ${reason}`);
     return true;
   });
@@ -389,9 +484,15 @@ const putBack: Action = async (folder, name) => {
     const { deslop } = ticket;
     if (ticket.state !== 'running' || ticket.step !== 'deslop' || deslop?.outcome !== 'dropped') return;
     forgetDeslop(worktreeOf(folder, name), workspace.ticketBranchOf(now.feature, name), ticket);
-    // What became of it is kept, so that it is not done again.
-    ticket.deslop = { ...deslop, unhanded: false };
-    ticket.step = stepAfter('deslop');
+    if (deslop.redo) {
+      // Forgotten with its session, so that a new one is started.
+      delete ticket.sessions.deslop;
+      ticket.deslopEnded = true;
+    } else {
+      // What became of it is kept, so that it is not done again.
+      ticket.deslop = { ...deslop, unhanded: false };
+      ticket.step = stepAfter('deslop');
+    }
     log(now, `${name}: its worktree is back at ${deslop.before}`);
   });
   say(name, 'its worktree is as it was before deslop');
@@ -560,6 +661,19 @@ function messageOf(state: State, ticket: Ticket, file: string): string {
   ].join('\n');
 }
 
+/** The file in the report folder that holds all that is kept of the failure. */
+function writeFailure(folder: string, ticket: Ticket): string {
+  const reports = reportsOf(folder, ticket.name);
+  const file = join(reports, `failure-${ticket.attempts + 1}.txt`);
+  mkdirSync(reports, { recursive: true });
+  writeFileSync(file, `${ticket.failure!.reason}\n\n${ticket.failure!.output}\n`);
+  return file;
+}
+
+/** What is said of a failure that was sent and is not yet answered by a report. */
+const sentBefore = (folder: string, ticket: Ticket) =>
+  `You were sent this to fix: ${ticket.sentBack}. See ${join(reportsOf(folder, ticket.name), `failure-${ticket.attempts}.txt`)}`;
+
 /** The Tickets whose Implementer this command sent a failure, and may not have started on it yet. */
 const justSent = new Set<string>();
 
@@ -713,12 +827,8 @@ export const send: Action = async (folder, name, skipped) => {
   }
   const attempt = ticket.attempts + 1;
   const problem = deliver(ticket.sessions.implementer!, () => {
-    const reports = reportsOf(folder, name);
-    const file = join(reports, `failure-${attempt}.txt`);
-    mkdirSync(reports, { recursive: true });
-    writeFileSync(file, `${ticket.failure!.reason}\n\n${ticket.failure!.output}\n`);
     justSent.add(name);
-    return messageOf(state, ticket, file);
+    return messageOf(state, ticket, writeFailure(folder, ticket));
   });
   if (problem) skipped.add(name);
   await updateState(folder, (now) => {
@@ -799,7 +909,7 @@ function goOn(folder: string, state: State, ticket: Ticket): string[] {
       ? [`Findings of your Reviewer are open: ${writeFindings(folder, ticket)}`, ...answering(ticket), '']
       : []),
     ...(ticket.sentBack
-      ? [`Before you were stopped you were sent this to fix: ${ticket.sentBack}. See ${join(reportsOf(folder, ticket.name), `failure-${ticket.attempts}.txt`)}`]
+      ? [`Before you were stopped: ${sentBefore(folder, ticket)}`]
       : []),
     `${amended(state, ticket) ? '' : 'The Spec, the design and the Tickets are unchanged. '}Your files are as you left them, those not committed too.`,
     `Go on in your worktree and change what ${amended(state, ticket) ? 'the answer and the changed documents make' : 'the answer makes'} wrong. Then run the checks, commit and hand over your report again, also if you had reported before: node "${script}" report-done "<your report file>"`,
@@ -863,7 +973,7 @@ async function cutDeslopShort(folder: string, name: string): Promise<string> {
   const session = ticketNamed(state, name).sessions.deslop!;
   try {
     // A command that was ended may have started the session without recording it.
-    const terminal = session.terminal ?? herdr.terminalLabelled('factory.session', session.id);
+    const terminal = terminalOf(session);
     if (terminal && !session.closed) {
       // Closing answers nothing, so a tab that asks whether to trust the folder is closed as well.
       interruptAt(terminal);
@@ -894,10 +1004,10 @@ export async function halt(folder: string, name: string, skipped = new Set<strin
   if (ticket.interrupt && ticket.state === 'stopped') {
     const { implementer, reviewer } = ticket.sessions;
     // At review its Reviewer is the one at work.
-    for (const { id, terminal: recorded } of [implementer!, ...(ticket.step === 'review' && reviewer ? [reviewer] : [])]) {
+    for (const session of [implementer!, ...(ticket.step === 'review' && reviewer ? [reviewer] : [])]) {
       try {
         // A command that was ended may have started the session without recording it.
-        const terminal = recorded ?? herdr.terminalLabelled('factory.session', id);
+        const terminal = terminalOf(session);
         if (terminal) problem ||= interruptAt(terminal);
       } catch (error) {
         problem ||= (error as Error).message;
@@ -1027,7 +1137,9 @@ const merge: Action = async (folder, name) => {
  * script did not start.
  */
 function closeTabOf(state: State, { tab: id, terminal }: { tab: string | null; terminal: string }): boolean {
-  const started = new Set(state.tickets.flatMap((ticket) => Object.values(ticket.sessions).map((each) => each.terminal)));
+  const started = new Set(
+    state.tickets.flatMap((ticket) => Object.values(ticket.sessions).flatMap((each) => [each.terminal, ...(each.earlier ?? [])])),
+  );
   started.add(terminal);
   const tab = herdr.tabOf({ id, terminal });
   if (tab && !tab.terminals.every((each) => started.has(each.terminal))) return false;
@@ -1131,7 +1243,7 @@ export async function next(given: string[]): Promise<number> {
   const folder = findFeatureFolder(process.cwd());
   await updateState(folder, (state) => {
     if (!state.build) throw new Refusal('The Build has not started. Start it with "build".');
-    state.orchestrator = process.env.HC_TERMINAL_ID ?? state.orchestrator;
+    takeOver(state);
     state.nexts = [...state.nexts.filter(isAlive), process.pid];
   });
   try {
@@ -1173,6 +1285,7 @@ async function doAllDue(folder: string): Promise<number> {
     for (;;) {
       let raised: Blocker[] = [];
       let orchestrator: string | null = null;
+      await noteEnded(folder);
       const found = await updateState(folder, (state) => {
         raised = raiseStuck(state);
         orchestrator = state.orchestrator;
@@ -1266,6 +1379,7 @@ function waitsFor(state: State, ticket: Ticket, frozen: boolean): string | null 
   }
   const busy = ticket.job && isAlive(ticket.job.pid) ? ticket.job.kind : null;
   const attempt = `fix attempt ${ticket.attempts + 1} of ${fixAttempts}`;
+  if (ticket.sessions[roleAt(ticket.step)]?.reopen) return busy ? 'its session to be opened again' : '"next", to open its session again';
   if (ticket.untold.length > 0) return busy ? 'the answer to be sent to its Implementer' : '"next", to tell it the answer';
   if (toSend(ticket)) {
     return busy ? 'its failure to be sent to its Implementer' : `"next", to send its failure as ${attempt}: ${ticket.failure!.reason}`;

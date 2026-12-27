@@ -9,6 +9,7 @@ import { applyBlockers, concerns, raiseBlocker, unsettled } from './blockers.ts'
 import { guardSettings, plugin, reportsOf, worktreeOf } from './sessions.ts';
 import { baselineProblems, commandsOf, haltStopped, listed, send, standingLine, tellOrchestrator, ticketReport, writeFindings } from './next.ts';
 import * as herdr from './herdr.ts';
+import { handedOver, takeOver } from './reopen.ts';
 import {
   approvedFiles,
   changesSince,
@@ -463,7 +464,10 @@ export async function build(given: string[]): Promise<number> {
   if (given.length > 0) throw new Refusal('"build" takes no arguments.');
   const folder = findFeatureFolder(process.cwd());
   const message = await updateState(folder, (state) => {
-    if (state.build) return `The Build started already, at ${state.build.startedAt}. Nothing changed. Go on with "next".`;
+    if (state.build) {
+      takeOver(state);
+      return `The Build started already, at ${state.build.startedAt}. Nothing changed. Go on with "next".`;
+    }
     if (state.proving && isAlive(state.proving.pid)) throw new Refusal('"prove" is running. Wait for it to end.');
     const problems = [...obstacles(state), ...baselineProblems(folder, state)];
     if (problems.length > 0) throw new Refusal(`The Build cannot start yet:\n${listed(problems)}`);
@@ -525,6 +529,7 @@ export async function reportDone([file, ...rest]: string[]): Promise<number> {
     // A report that answers a failure which was not recorded as sent shows that it arrived, and so for findings.
     takeAttempt(ticket);
     takeRound(ticket);
+    handedOver(ticket, 'implementer');
     // The Reviewer reads whatever was reported after its review began.
     if (ticket.review) ticket.review.due = true;
     ticket.sentBack = null;
@@ -596,6 +601,7 @@ export async function reportReview([file, ...rest]: string[]): Promise<number> {
     if (problems.length > 0) throw new Refusal(`The review is not taken:\n${listed(problems)}`);
 
     const reading = ++review.readings;
+    handedOver(ticket, 'reviewer');
     for (const finding of open) {
       const { how, text } = earlier.get(finding.id)!;
       Object.assign(finding, how === 'open' ? { why: text, unanswered: true } : { open: false, why: null });
@@ -713,6 +719,7 @@ export async function deslopDone(given: string[]): Promise<number> {
       );
     }
     deslop.after = head;
+    ticket.deslopEnded = false;
     deslop.unhanded = false;
     deslop.outcome = head === deslop.before ? 'unchanged' : 'kept';
     deslop.commits = workspace.commitsBetween(worktree, deslop.before, head);
@@ -775,6 +782,7 @@ export async function raiseBlockerCommand([file, ...rest]: string[]): Promise<nu
     );
     const { read, problems } = readBlockerFile(readFileSync(path, 'utf8'), known);
     if (problems.length > 0) throw new Refusal(`No Blocker is raised:\n${listed(problems)}`);
+    handedOver(ticket, reviewing ? 'reviewer' : 'implementer');
     const raised = raise(state, { ...read, ticket: name, renewsAttempts: false, ...(reviewing && { from: 'reviewer' as const }) });
     return { ...raised, reviewing, orchestrator: state.orchestrator };
   });

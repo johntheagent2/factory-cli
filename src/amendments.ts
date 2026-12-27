@@ -12,6 +12,7 @@ import * as herdr from './herdr.ts';
 import { approvedFiles, documentKinds, documents, filesOf, fingerprintOf, isText, settle, type File } from './lifecycle.ts';
 import { haltStopped, listed } from './next.ts';
 import { worktreeOf } from './places.ts';
+import { terminalOf } from './reopen.ts';
 import { Refusal } from './refusal.ts';
 import {
   findFeatureFolder,
@@ -368,11 +369,13 @@ export async function approveAmendment([number, given, text, ...rest]: string[])
  * work in the worktree while its work is moved.
  */
 function closeTabs(state: State, ticket: Ticket): void {
-  const started = new Set(state.tickets.flatMap((each) => Object.values(each.sessions).map((session) => session.terminal)));
+  const started = new Set(
+    state.tickets.flatMap((each) => Object.values(each.sessions).flatMap((session) => [session.terminal, ...(session.earlier ?? [])])),
+  );
   const open = Object.values(ticket.sessions).flatMap((session) => {
     if (session.closed) return [];
     // A command that was ended may have started the session without recording it.
-    const terminal = session.terminal ?? herdr.terminalLabelled('factory.session', session.id);
+    const terminal = terminalOf(session);
     if (!terminal) return [];
     started.add(terminal);
     return [{ id: session.tab, terminal }];

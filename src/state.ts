@@ -70,6 +70,21 @@ export interface Session {
    * "interrupted" once it was at work and is to be told to go on after "resume".
    */
   pause?: { pid: number | null } | 'interrupted';
+  /** The terminals it ran in before, each of which ended. */
+  earlier?: string[];
+  /** Set while it is to be opened again. */
+  reopen?: Reopen;
+  /** What it was opened as, when it is not the first of the session: resumed, or a new one in its place. */
+  resumed?: boolean;
+  anew?: boolean;
+  /** Set once a turn of one opened again is over, so that it can be resumed. */
+  turned?: boolean;
+}
+
+export interface Reopen {
+  how: 'resume' | 'anew';
+  /** What its message told, which counts once it is started: the answers, the failure and the findings. */
+  owes?: { answers: number[]; failure: boolean; findings: boolean };
 }
 
 /** The agents that run in a tab of their own for a Ticket. */
@@ -99,6 +114,8 @@ export interface Deslop {
    * checks without it have said so.
    */
   again: boolean | null;
+  /** Set on one that was dropped as its session ended, so that it is done again. */
+  redo?: boolean;
 }
 
 /** What a Reviewer said must be fixed. */
@@ -181,6 +198,8 @@ export interface Ticket {
   sessions: Partial<Record<AgentRole, Session>>;
   /** Null until its session is started, and again when it is to run again. */
   deslop: Deslop | null;
+  /** Set once a deslop was done again as its session ended, which happens once. */
+  deslopEnded?: boolean;
   /** Null until its first reading has begun. */
   review: Review | null;
   /** What the Implementer handed over. */
@@ -392,6 +411,59 @@ async function locked<T>(lock: string, waitMs: number, held: string, run: () => 
   }
 }
 
+/** What every state has, by the kind of value it holds. */
+const parts: Record<keyof State, 'a text' | 'a list' | 'an object' | 'an object or null' | 'a value or null'> = {
+  feature: 'a text',
+  repos: 'a list',
+  approvals: 'an object',
+  proving: 'an object or null',
+  build: 'an object or null',
+  paused: 'an object or null',
+  nexts: 'a list',
+  newsPid: 'a value or null',
+  told: 'a list',
+  orchestrator: 'a value or null',
+  tickets: 'a list',
+  blockers: 'a list',
+  log: 'a list',
+};
+
+const isOfKind = (value: unknown, kind: (typeof parts)[keyof State]) => {
+  const object = typeof value === 'object' && value !== null && !Array.isArray(value);
+  if (kind === 'a text') return typeof value === 'string';
+  if (kind === 'a list') return Array.isArray(value);
+  if (kind === 'an object') return object;
+  if (kind === 'an object or null') return object || value === null;
+  return value === null || typeof value !== 'object';
+};
+
+/** What is wrong with the text as a state, or null. */
+function damageOf(text: string): string | null {
+  let state: unknown;
+  try {
+    state = JSON.parse(text);
+  } catch (error) {
+    return `it is not JSON: ${(error as Error).message}`;
+  }
+  if (!isOfKind(state, 'an object')) return 'it holds no object';
+  for (const [name, kind] of Object.entries(parts)) {
+    if (!Object.hasOwn(state as object, name)) return `it has no "${name}"`;
+    if (!isOfKind((state as Record<string, unknown>)[name], kind)) return `"${name}" is not ${kind}`;
+  }
+  return null;
+}
+
+/** The state that the text of the file holds. A damaged one is refused, and so never written over. */
+export function parseState(folder: string, text: string): State {
+  const damage = damageOf(text);
+  if (damage) {
+    throw new Refusal(
+      `${join(folder, stateName)} is damaged, as ${damage}. Nothing was written to it. Put back an earlier copy of it, if you have one, and run the command again.`,
+    );
+  }
+  return JSON.parse(text) as State;
+}
+
 /** Replaces the file as a whole. */
 async function writeState(folder: string, state: State): Promise<void> {
   const file = join(folder, stateName);
@@ -404,7 +476,7 @@ export const createState = (folder: string, state: State) => writeState(folder, 
 
 /** The state as it was last written, without waiting for its lock, which a write does not need to be read. */
 export async function readState(folder: string): Promise<State> {
-  return JSON.parse(await patiently(() => readFileSync(join(folder, stateName), 'utf8'))) as State;
+  return parseState(folder, await patiently(() => readFileSync(join(folder, stateName), 'utf8')));
 }
 
 /**

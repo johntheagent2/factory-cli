@@ -195,8 +195,21 @@ export const labelsOf = (state: State, ticket: Ticket, role: AgentRole, sessionI
   'factory.session': sessionId,
 });
 
-/** Writes the files of the session of this role for the Ticket and returns the program to run. */
-export function sessionArgv(folder: string, state: State, ticket: Ticket, role: AgentRole, sessionId: string): string[] {
+export const firstMessageFor = (folder: string, state: State, ticket: Ticket, role: AgentRole) =>
+  firstMessages[role](folder, state, ticket);
+
+/**
+ * Writes the files of the session of this role for the Ticket and returns the program to run. A session that is
+ * `resumed` is given the message alone, with all the flags it was started with, which a resume does not keep.
+ */
+export function sessionArgv(
+  folder: string,
+  state: State,
+  ticket: Ticket,
+  role: AgentRole,
+  sessionId: string,
+  { resumed = false, message }: { resumed?: boolean; message?: string } = {},
+): string[] {
   const { model, effort, tools, instructions } = agentOf(role);
   const sessions = join(folder, 'sessions');
   const settings = join(sessions, `${ticket.name}-${role}.json`);
@@ -212,7 +225,7 @@ export function sessionArgv(folder: string, state: State, ticket: Ticket, role: 
     ...['--model', model, '--effort', effort, '--permission-mode', 'auto'],
     ...['--setting-sources', 'project', '--strict-mcp-config', '--settings', settings, '--plugin-dir', plugin],
     ...['--add-dir', reports, '--tools', tools, '--append-system-prompt-file', prompt],
-    ...['--session-id', sessionId, '--name', tabName(ticket.name, role)],
-    firstMessages[role](folder, state, ticket).join('\n'),
+    ...[resumed ? '--resume' : '--session-id', sessionId, '--name', tabName(ticket.name, role)],
+    message ?? firstMessageFor(folder, state, ticket, role).join('\n'),
   ];
 }

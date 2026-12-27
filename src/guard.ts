@@ -12,7 +12,7 @@ import { join, win32 } from 'node:path';
 import { plugin, reportsOf, worktreeOf } from './places.ts';
 import { parse, type Command, type Word } from './shell.ts';
 import { concerns, unsettled } from './blockers.ts';
-import { stateName, type State } from './state.ts';
+import { parseState, stateName, type State } from './state.ts';
 
 /** The commands of the script, and those of them that are decisions of the user, from its table. */
 export interface Commands {
@@ -121,7 +121,7 @@ const patienceMs = 2000;
 function stateOf(folder: string): Pick<State, 'tickets' | 'blockers'> {
   for (const until = Date.now() + patienceMs; ; ) {
     try {
-      return JSON.parse(readFileSync(join(folder, stateName), 'utf8')) as State;
+      return parseState(folder, readFileSync(join(folder, stateName), 'utf8'));
     } catch (error) {
       if (Date.now() > until) throw new Error(`the state file cannot be read: ${(error as Error).message}`);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
@@ -201,7 +201,7 @@ const settingsDenial = (what: string) =>
 
 /** The clones, the worktrees and the sessions, which the Orchestrator leaves alone. */
 function keptFromOrchestrator({ folder }: Session): string[] {
-  const { repos } = JSON.parse(readFileSync(join(folder, stateName), 'utf8')) as { repos: { name: string }[] };
+  const { repos } = parseState(folder, readFileSync(join(folder, stateName), 'utf8'));
   return [...repos.map((repo) => repo.name), 'worktrees', 'sessions'].map((name) => join(folder, name));
 }
 

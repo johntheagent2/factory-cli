@@ -1,5 +1,6 @@
 /** How a session stands, for "status", "next" and "news" alike, and what may be typed into it. */
 import * as herdr from './herdr.ts';
+import { planFor } from './reopen.ts';
 import { toSend } from './lifecycle.ts';
 import type { AgentRole, Session, Ticket } from './state.ts';
 
@@ -67,7 +68,10 @@ export function needOf(ticket: Ticket, role: AgentRole, sent = false): Need | nu
       : need('prompt', `is at a prompt (${message || 'unknown'}), and waits for you in its tab`);
   }
   if (how === 'error') return need('failed', `failed: ${message}`);
-  if (how === 'ended') return need('ended', `has ended without ${handOver[role]}`);
+  if (how === 'ended') {
+    const again = role !== 'deslop' && planFor(session) ? ', and "next" opens it again' : '';
+    return need('ended', `has ended without ${handOver[role]}${again}`);
+  }
   if (isAtQuestion(session, seen)) {
     return need('question', 'has had no status since it started, so it waits for you in its tab, where Claude Code may ask whether to trust the report folder');
   }

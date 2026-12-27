@@ -188,7 +188,6 @@ function startedAgo(folder: string, minutes: number) {
 
 describe('a deslop whose session is over without its command', () => {
   it.each<[string, (fake: Herdr, folder: string) => void, string]>([
-    ['ended', (fake) => fake.set('t102', { state: 'finished' }), 'its session ended'],
     ['failed', (fake) => fake.set('t102', { status: { state: 'error', msg: 'overloaded' } }), 'its session failed: overloaded'],
     ['finished its turn', (fake) => fake.set('t102', { status: { state: 'done' } }), 'finished its turn without "deslop-done"'],
     ['ran too long', (_, folder) => startedAgo(folder, 21), 'ran for more than 20 minutes'],
