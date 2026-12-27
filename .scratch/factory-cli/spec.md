@@ -126,7 +126,7 @@ Where this differs from the factory's glossary:
 58. As a user, I want nothing resumed before I approve, so that no agent builds on a draft.
 59. As an Implementer, I want to be told what changed when I resume, so that I can adapt what I have.
 60. As a user, I want work that is already merged and now wrong to be put right by a new Ticket in the Amendment, so that history is not rewritten.
-61. As a user, I want a Breaking Change or Default Change that the design does not list to come to me as a Blocker, so that nobody is broken by surprise.
+61. As a user, I want a Breaking Change or Default Change that the design does not list to come to me as a Blocker, so that nobody is broken by surprise. One that only the final review finds is a note that I see before I approve the diff, as no Ticket is left to pause.
 62. As a user, I want a Ticket under several Blockers to wait for all of them, so that it does not resume too early.
 
 ### Interruptions
