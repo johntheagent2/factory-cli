@@ -19,6 +19,7 @@ import {
   settle,
   standingOf,
   stepAfter,
+  takeAttempt,
   type File,
 } from './lifecycle.ts';
 
@@ -438,6 +439,8 @@ function ticketsOf(folder: string, state: State): Ticket[] {
     sessions: {},
     report: null,
     failure: null,
+    attempts: 0,
+    sentBack: null,
     checked: null,
     merge: null,
   }));
@@ -504,6 +507,9 @@ export async function reportDone([file, ...rest]: string[]): Promise<number> {
     if (workspace.commitsBeyond(worktree, workspace.integrationBranchOf(state.feature)) === 0) {
       throw new Refusal(`${branch} has no commit of your own. Commit your work and report again.`);
     }
+    // A report that answers a failure which was not recorded as sent shows that it arrived.
+    takeAttempt(ticket);
+    ticket.sentBack = null;
     ticket.report = { path, choices, at: new Date().toISOString() };
     ticket.step = stepAfter('build');
     ticket.job = null;

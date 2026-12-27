@@ -6,10 +6,12 @@ import { commit, factoryWith, herdr, ok, repo, tempDir, write, type Herdr } from
 
 /**
  * The repo's command. It adds the worktree it ran in to "ran.log" beside the Feature folder, waits while the file
- * "hold" or "hold-<worktree>" is there, and fails when a file "broken" is in the worktree or "fail" beside the Feature folder.
+ * "hold" or "hold-<worktree>" is there. When "linger" is beside the Feature folder, the first run that sees it starts a
+ * process of its own, writes both process ids to "pids.log" and never ends. It fails when a file "broken" is in the worktree or "fail" beside the Feature folder.
  */
 const check = `
-const { appendFileSync, existsSync } = require('node:fs');
+const { spawn } = require('node:child_process');
+const { appendFileSync, existsSync, rmSync, writeFileSync } = require('node:fs');
 const { basename, resolve } = require('node:path');
 const work = resolve(process.cwd(), '../../..');
 const beside = (name) => resolve(work, name);
@@ -23,7 +25,11 @@ if (basename(resolve(process.cwd(), '..')) === 'worktrees') {
       process.exitCode = 1;
     }
   };
-  hold();
+  if (existsSync(beside('linger'))) {
+    rmSync(beside('linger'));
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    writeFileSync(beside('pids.log'), process.pid + ' ' + child.pid);
+  } else hold();
 }
 `;
 

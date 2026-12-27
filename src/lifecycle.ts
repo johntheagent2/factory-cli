@@ -147,6 +147,24 @@ const steps: Step[] = ['build', 'checks', 'merge'];
 /** The Step a Ticket goes back to when the integration branch moved since its checks. */
 export const stepWhenMoved: Step = 'checks';
 
+/** The Step a Ticket goes back to when a failure is sent to its Implementer, who reports again. */
+export const stepWhenFailed: Step = 'build';
+
+/** How many times a Ticket's Implementer is sent a failure to fix, over checks and conflicts together. */
+export const fixAttempts = 3;
+
+/** Whether the failure of the Ticket goes to its Implementer. Otherwise the Orchestrator has to judge it. */
+export const toSend = ({ failure, attempts }: Ticket) =>
+  failure !== null && failure.kind !== 'worktree' && attempts < fixAttempts;
+
+/** Records that the failure reached the Implementer, which takes one of the attempts. The only place that counts. */
+export function takeAttempt(ticket: Ticket): void {
+  if (!toSend(ticket)) return;
+  ticket.attempts += 1;
+  ticket.sentBack = ticket.failure!.reason;
+  ticket.failure = null;
+}
+
 /** The Step that follows, or null when the Ticket is merged. */
 export const stepAfter = (step: Step): Step | null => steps[steps.indexOf(step) + 1] ?? null;
 
@@ -187,7 +205,9 @@ export function due(tickets: Ticket[], frozen: boolean, skipped: Set<string>, is
     } else if (ticket.state !== 'running') continue;
     // A command that ended while it opened the tab left its mark.
     else if (ticket.job?.kind === 'open') found.push({ kind: 'open', ticket });
-    else if (ticket.failure) continue;
+    else if (ticket.failure) {
+      if (toSend(ticket)) found.push({ kind: 'send', ticket });
+    }
     else if (ticket.step === 'checks') found.push({ kind: 'checks', ticket });
     else if (ticket.step === 'merge' && !frozen && !merging.has(ticket.repo)) {
       merging.add(ticket.repo);
