@@ -1,6 +1,6 @@
 /**
  * The landing, once every changed repo is approved: "catch-up" brings the main branch into the integration branch,
- * "land" pushes what the user approved to a new branch of the remote, and "save-pr" keeps the text for its PR with the
+ * "land-repo" pushes what the user approved to a new branch of the remote, and "save-pr" keeps the text for its PR with the
  * documents. Nothing here opens or merges a PR, and the main branch is never pushed to.
  */
 import { existsSync, readFileSync } from 'node:fs';
@@ -172,7 +172,7 @@ export async function catchUp(given: string[]): Promise<number> {
   return 0;
 }
 
-/* land */
+/* land-repo */
 
 /** Refuses a name that no new branch of the remote may have. */
 function checkBranchName(folder: string, repo: Repo, branch: string): void {
@@ -184,7 +184,7 @@ function checkBranchName(folder: string, repo: Repo, branch: string): void {
 
 export async function land([name, branch, ...rest]: string[]): Promise<number> {
   if (!name || !branch || rest.length > 0) {
-    throw new Refusal('Give the repo and the name of the new branch, which the user confirms.\nUsage: land <repo> <branch>');
+    throw new Refusal('Give the repo and the name of the new branch, which the user confirms.\nUsage: land-repo <repo> <branch>');
   }
   const folder = findFeatureFolder(process.cwd());
   const state = await readState(folder);
@@ -208,13 +208,13 @@ export async function land([name, branch, ...rest]: string[]): Promise<number> {
     try {
       return workspace.remoteHeads(clonePath);
     } catch (error) {
-      throw new Refusal(`${name}: the remote could not be asked for its branches. Run "land ${name} ${branch}" again.\n${redact((error as Error).message)}`);
+      throw new Refusal(`${name}: the remote could not be asked for its branches. Run "land-repo ${name} ${branch}" again.\n${redact((error as Error).message)}`);
     }
   };
   const record = async () => {
     await updateState(folder, (now) => {
       Object.assign(landingFor(now, name), { pushing: null, pushed: { branch, commit: head, at: new Date().toISOString() }, text: null });
-      log(now, `land ${name}: ${head} pushed to ${branch}`);
+      log(now, `land-repo ${name}: ${head} pushed to ${branch}`);
     });
     console.log(`${name}: pushed ${short(head)} to the branch ${branch}. Run "status" for what comes next.`);
     return 0;
@@ -224,12 +224,12 @@ export async function land([name, branch, ...rest]: string[]): Promise<number> {
   // A push that was cut off, or whose answer was lost, has arrived.
   if (landing?.pushing?.branch === branch && there.get(branch) === head) return record();
 
-  const upstream = fetchMain(folder, repo, `run "land ${name} ${branch}" again`);
+  const upstream = fetchMain(folder, repo, `run "land-repo ${name} ${branch}" again`);
   const behind = repos.filter(({ name }) => !isPushed(folder, state, name) && !landingOf(state, name)?.caughtUp);
   if (landing?.caughtUp !== upstream || behind.length > 0) {
     throw new Refusal(
       landing?.caughtUp && landing.caughtUp !== upstream
-        ? `The ${repo.main} branch of ${name} moved since "catch-up". Run "catch-up", then land.`
+        ? `The ${repo.main} branch of ${name} moved since "catch-up". Run "catch-up", then "land-repo".`
         : 'Run "catch-up" first, which takes the main branch in.',
     );
   }
@@ -240,7 +240,7 @@ export async function land([name, branch, ...rest]: string[]): Promise<number> {
     checkReady(folder, now);
     if (headOf(folder, now, name) !== head) throw new Refusal(`The integration branch of ${name} moved meanwhile. Run "status".`);
     landingFor(now, name).pushing = { branch, commit: head };
-    log(now, `land ${name}: pushing ${head} to ${branch}`);
+    log(now, `land-repo ${name}: pushing ${head} to ${branch}`);
   });
   let failure = '';
   try {
@@ -252,7 +252,7 @@ export async function land([name, branch, ...rest]: string[]): Promise<number> {
   const after = remoteHeads().get(branch);
   if (after === head) return record();
   throw new Refusal(
-    `${name} is not pushed: the remote ${after ? `holds ${after} on` : 'has no branch'} ${branch}. Put right what git says, and run "land" again.\n${failure}`,
+    `${name} is not pushed: the remote ${after ? `holds ${after} on` : 'has no branch'} ${branch}. Put right what git says, and run "land-repo" again.\n${failure}`,
   );
 }
 
@@ -271,7 +271,7 @@ export async function savePr([name, ...rest]: string[]): Promise<number> {
       throw new Refusal(`"${name}" has no PR to write. Repos that changed: ${repos.map((repo) => repo.name).join(', ')}.`);
     }
     const unpushed = repos.filter((repo) => !isPushed(folder, state, repo.name)).map((repo) => repo.name);
-    if (unpushed.length > 0) throw new Refusal(`Push every changed repo first, with "land": ${unpushed.join(', ')}.`);
+    if (unpushed.length > 0) throw new Refusal(`Push every changed repo first, with "land-repo": ${unpushed.join(', ')}.`);
     const file = join(folder, path);
     if (!existsSync(file) || !readFileSync(file, 'utf8').trim()) {
       throw new Refusal(`There is no text in ${file}. Write it with /factory:pr, then /factory:humanizer.`);
@@ -296,7 +296,7 @@ export function landingLines(folder: string, state: State): string[] {
   if (!caughtUp) lines.push('  Next: catch-up');
   for (const { name, landing, pushed } of repos) {
     if (pushed) lines.push(`  ${name}: pushed to the branch ${landing!.pushed!.branch}, commit ${short(landing!.pushed!.commit)}`);
-    else if (caughtUp) lines.push(`  ${name}: next: land ${name} <branch>, with a branch name that the user confirms`);
+    else if (caughtUp) lines.push(`  ${name}: next: land-repo ${name} <branch>, with a branch name that the user confirms`);
   }
   if (left.length > 0) return lines;
   for (const { name, landing } of repos) {

@@ -68,7 +68,7 @@ const commands: Record<string, Command> = {
   },
   'send-back': { usage: "send-back <repo> '<comments>'", options: {}, run: async (args) => (await final()).sendBack(args) },
   'catch-up': { usage: 'catch-up', options: {}, run: async (args) => (await landing()).catchUp(args) },
-  land: { usage: 'land <repo> <branch>', options: {}, decision: true, run: async (args) => (await landing()).land(args) },
+  'land-repo': { usage: 'land-repo <repo> <branch>', options: {}, decision: true, run: async (args) => (await landing()).land(args) },
   'save-pr': { usage: 'save-pr <repo>', options: {}, run: async (args) => (await landing()).savePr(args) },
   'draft-amendment': { usage: 'draft-amendment <blocker>', options: {}, run: async (args) => (await amendments()).draftAmendment(args) },
   'propose-amendment': { usage: 'propose-amendment <blocker>', options: {}, run: async (args) => (await amendments()).proposeAmendment(args) },

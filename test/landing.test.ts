@@ -48,17 +48,17 @@ const heads = (remote: string) => git(remote, 'for-each-ref', '--format=%(refnam
 const tip = (clone: string) => git(clone, 'rev-parse', integration);
 
 describe('the landing, when the main branch has not moved', () => {
-  it('is "catch-up" and then "land", which pushes the approved commit to the new branch and nothing else', async () => {
+  it('is "catch-up" and then "land-repo", which pushes the approved commit to the new branch and nothing else', async () => {
     const { folder, clone, remote } = await approved();
     expect(await ok(folder, 'status')).toContain('Next: catch-up');
     git(clone, 'config', 'push.followTags', 'true');
     git(clone, 'tag', '-a', 'v1', '-m', 'one', integration);
     const main = git(remote, 'rev-parse', 'main');
 
-    expect((await factory(folder, 'land', 'web', 'feature/greeting')).stderr).toContain('Run "catch-up"');
+    expect((await factory(folder, 'land-repo', 'web', 'feature/greeting')).stderr).toContain('Run "catch-up"');
     expect(await ok(folder, 'catch-up')).toContain('web: main has not moved');
-    expect(await ok(folder, 'status')).toContain('next: land web <branch>');
-    const said = await ok(folder, 'land', 'web', 'feature/greeting');
+    expect(await ok(folder, 'status')).toContain('next: land-repo web <branch>');
+    const said = await ok(folder, 'land-repo', 'web', 'feature/greeting');
 
     expect(said).toContain('web: pushed');
     expect(heads(remote)).toEqual(['refs/heads/feature/greeting', 'refs/heads/main']);
@@ -68,7 +68,7 @@ describe('the landing, when the main branch has not moved', () => {
   });
 });
 
-describe('"land" refuses', () => {
+describe('"land-repo" refuses', () => {
   it('a branch name that is the main branch, invalid or taken, a repo with nothing to land, and a main that moved', async () => {
     const { folder, clone, remote } = await approved();
     await ok(folder, 'catch-up');
@@ -83,17 +83,17 @@ describe('"land" refuses', () => {
       ['x:main', 'is not a name a branch can have'],
       ['feature/taken', 'already has a branch "feature/Taken"'],
     ] as const) {
-      const refused = await factory(folder, 'land', 'web', '--', branch);
+      const refused = await factory(folder, 'land-repo', 'web', '--', branch);
       expect(refused.stderr, branch).toContain(why);
     }
-    expect((await factory(folder, 'land', 'api', 'x')).stderr).toContain('nothing to land');
+    expect((await factory(folder, 'land-repo', 'api', 'x')).stderr).toContain('nothing to land');
 
     // It holds what would be pushed, so that even a fast-forward of it is not done.
     git(clone, 'push', 'origin', `${integration}~0:refs/heads/same`);
-    expect((await factory(folder, 'land', 'web', 'same')).stderr).toContain('already has a branch "same"');
+    expect((await factory(folder, 'land-repo', 'web', 'same')).stderr).toContain('already has a branch "same"');
 
     moveMain(remote, { 'late.txt': 'late\n' });
-    expect((await factory(folder, 'land', 'web', 'greeting')).stderr).toContain('moved since "catch-up"');
+    expect((await factory(folder, 'land-repo', 'web', 'greeting')).stderr).toContain('moved since "catch-up"');
     expect(heads(remote)).toEqual(['refs/heads/feature/Taken', 'refs/heads/main', 'refs/heads/same']);
   });
 
@@ -102,12 +102,12 @@ describe('"land" refuses', () => {
     await ok(folder, 'catch-up');
 
     await run('pause');
-    for (const args of [['catch-up'], ['land', 'web', 'greeting'], ['save-pr', 'web']]) {
+    for (const args of [['catch-up'], ['land-repo', 'web', 'greeting'], ['save-pr', 'web']]) {
       expect((await factory(folder, ...args)).stderr).toContain('The Build is paused');
     }
     await run('resume');
     await ok(folder, 'send-back', 'web', 'Wave too.');
-    for (const args of [['catch-up'], ['land', 'web', 'greeting'], ['save-pr', 'web']]) {
+    for (const args of [['catch-up'], ['land-repo', 'web', 'greeting'], ['save-pr', 'web']]) {
       expect((await factory(folder, ...args)).stderr).toContain('Not every Ticket is merged: fix_1_web');
     }
     expect(await ok(folder, 'status')).not.toContain('Landing');
@@ -131,7 +131,7 @@ describe('the main branch that moved', () => {
     expect(git(clone, 'branch', '--show-current')).toBe('main');
     expect(git(clone, 'status', '--porcelain')).toBe('');
     expect(await ok(folder, 'status')).toContain(`web: approved, as of commit ${tip(clone).slice(0, 10)}`);
-    await ok(folder, 'land', 'web', 'greeting');
+    await ok(folder, 'land-repo', 'web', 'greeting');
     expect(git(remote, 'rev-parse', 'greeting')).toBe(tip(clone));
   });
 
@@ -145,9 +145,9 @@ describe('the main branch that moved', () => {
     expect(await ok(folder, 'status')).toContain(
       `web: waits for you, as the diff changed since you approved it, when the main branch was merged in, at ${upstream.slice(0, 10)}`,
     );
-    expect((await factory(folder, 'land', 'web', 'greeting')).stderr).toContain('Not approved as it is: web');
+    expect((await factory(folder, 'land-repo', 'web', 'greeting')).stderr).toContain('Not approved as it is: web');
     await approveFinal(folder, 'web');
-    await ok(folder, 'land', 'web', 'greeting');
+    await ok(folder, 'land-repo', 'web', 'greeting');
     expect(git(remote, 'rev-parse', 'greeting')).toBe(tip(clone));
   });
 });
@@ -187,7 +187,7 @@ describe('a main branch that cannot be taken in', () => {
     await approveFinal(folder, 'web');
     expect(await ok(folder, 'status')).toContain('Next: catch-up');
     expect(await ok(folder, 'catch-up')).toContain('web: main has not moved');
-    await ok(folder, 'land', 'web', 'greeting');
+    await ok(folder, 'land-repo', 'web', 'greeting');
     expect(git(remote, 'show', 'greeting:hello.txt')).toBe('hi and hello');
   });
 
@@ -260,14 +260,14 @@ describe('a push', () => {
     await ok(folder, 'catch-up');
     hook(join(clone, '.git'), 'pre-push', 'echo "no way to https://bot:s3cret@example.com/x.git?token=abc" >&2\nexit 1');
 
-    const refused = await factory(folder, 'land', 'web', 'greeting');
+    const refused = await factory(folder, 'land-repo', 'web', 'greeting');
 
     expect(refused.stderr).toContain('web is not pushed: the remote has no branch greeting');
     expect(refused.stderr).toContain('no way to https://example.com/x.git?...');
     expect(refused.stderr).not.toContain('s3cret');
     expect(refused.stderr).not.toContain('token=abc');
     rmSync(join(clone, '.git/hooks/pre-push'));
-    await ok(folder, 'land', 'web', 'greeting');
+    await ok(folder, 'land-repo', 'web', 'greeting');
     expect(git(remote, 'rev-parse', 'greeting')).toBe(tip(clone));
   });
 
@@ -276,7 +276,7 @@ describe('a push', () => {
     await ok(folder, 'catch-up');
     const arrived = join(tempDir(), 'arrived');
     hook(remote, 'post-receive', `echo > "${arrived.replaceAll('\\', '/')}"\nsleep 5`);
-    const child = startFactory(folder, 'land', 'web', 'greeting');
+    const child = startFactory(folder, 'land-repo', 'web', 'greeting');
     const ended = new Promise((done) => child.on('exit', done));
     while (!existsSync(arrived)) await delay(50);
     child.kill();
@@ -286,10 +286,10 @@ describe('a push', () => {
     rmSync(join(remote, 'hooks/post-receive'));
     expect(stateOf(folder).landings[0].pushed).toBeNull();
 
-    expect(await ok(folder, 'land', 'web', 'greeting')).toContain('web: pushed');
+    expect(await ok(folder, 'land-repo', 'web', 'greeting')).toContain('web: pushed');
 
     expect(stateOf(folder).landings[0].pushed).toMatchObject({ branch: 'greeting', commit: tip(clone) });
-    expect((await factory(folder, 'land', 'web', 'other')).stderr).toContain('pushed already, to the branch greeting');
+    expect((await factory(folder, 'land-repo', 'web', 'other')).stderr).toContain('pushed already, to the branch greeting');
   });
 });
 
@@ -299,7 +299,7 @@ describe('the PR text', () => {
     await ok(folder, 'catch-up');
     write(folder, 'docs/pr/web.md', '## Summary\n\nHello.\n');
     expect((await factory(folder, 'save-pr', 'web')).stderr).toContain('Push every changed repo first');
-    await ok(folder, 'land', 'web', 'greeting');
+    await ok(folder, 'land-repo', 'web', 'greeting');
     rmSync(join(folder, 'docs/pr/web.md'));
     expect((await factory(folder, 'save-pr', 'web')).stderr).toContain('There is no text in');
     expect(await ok(folder, 'status')).toContain(`web: next: write its PR text to ${join(folder, 'docs/pr/web.md')}, then save-pr web`);
@@ -334,12 +334,12 @@ describe('several repos', () => {
     const said = await ok(folder, 'catch-up');
     expect(said).toContain('a: main has not moved');
     expect(said).toContain('b: main has not moved');
-    await ok(folder, 'land', 'a', 'greeting');
+    await ok(folder, 'land-repo', 'a', 'greeting');
     const status = await ok(folder, 'status');
     expect(status).toContain('a: pushed to the branch greeting');
-    expect(status).toContain('b: next: land b <branch>');
+    expect(status).toContain('b: next: land-repo b <branch>');
     expect(status).not.toContain('PR text');
-    await ok(folder, 'land', 'b', 'greeting');
+    await ok(folder, 'land-repo', 'b', 'greeting');
     expect(await ok(folder, 'status')).toContain('b: next: write its PR text');
   }, 180_000);
 });
@@ -347,12 +347,12 @@ describe('several repos', () => {
 describe('the guard', () => {
   const script = `node "${resolve(import.meta.dirname, '../src/factory.ts').replaceAll('\\', '/')}"`;
 
-  it('leaves the landing to the Orchestrator, and has the user asked about "land" alone', async () => {
+  it('leaves the landing to the Orchestrator, and has the user asked about "land-repo" alone', async () => {
     const { folder } = await built({ [name]: {} });
     const run = (role: string[], command: string) =>
       factoryFed(JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: folder }), folder, 'guard', ...role, '--in', folder);
 
-    for (const command of ['catch-up', 'land web greeting', 'save-pr web']) {
+    for (const command of ['catch-up', 'land-repo web greeting', 'save-pr web']) {
       expect((await run(['orchestrator'], `${script} ${command}`)).code, command).toBe(0);
       for (const role of ['implementer', 'deslop', 'reviewer']) {
         const refused = await run([role, name], `${script} ${command}`);
@@ -361,7 +361,7 @@ describe('the guard', () => {
       }
     }
     const ask: string = JSON.parse(readFileSync(join(folder, '.claude/settings.json'), 'utf8')).permissions.ask.join(' ');
-    expect(ask).toContain('Bash(*factory.ts*land*)');
+    expect(ask).toContain('Bash(*factory.ts*land-repo*)');
     expect(ask).not.toMatch(/catch-up|save-pr/);
   });
 });

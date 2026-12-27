@@ -120,7 +120,7 @@ It does nothing while `skills/` or `upstream/` have uncommitted changes, when an
 | `send-back <repo> '<comments>'` | The Orchestrator's, with your words: makes a fix Ticket of them |
 | `start-over <ticket>` | Your decision to give up a Ticket's session and worktree and build it anew. Its work stays on a branch |
 | `catch-up` | The Orchestrator's: takes the main branch of each changed repo in. See [Landing](#landing) |
-| `land <repo> <branch>` | Your decision: pushes the approved commit of the repo to a new branch of its remote |
+| `land-repo <repo> <branch>` | Your decision: pushes the approved commit of the repo to a new branch of its remote |
 | `save-pr <repo>` | The Orchestrator's: commits `docs/pr/<repo>.md`, the text for the PR, to the Feature's documents |
 | `guard <role> [<ticket>] --in <folder>` | The hook's: reads a tool call on its input and refuses what the role must not do |
 
@@ -281,7 +281,7 @@ The Orchestrator, a tab or the script can end at any moment. Run `/factory:build
 - **Not opened again** are sessions of Paused, Stopped and Held Tickets, which are when their Ticket goes on, nothing while the Build is paused or a document is not approved, and a session that failed, as at a usage limit, which stays with you.
 - **A script that was killed** leaves a state that the next command goes on from. A merge that was recorded is recognised as made or made then, once. A session that was started and not recorded is found by its label. A check is run again and takes no fix attempt. A lock of a process that is gone is taken over.
 - **A `catch-up` that was killed** is run again. It ends the checks that were left running, undoes a merge that was not finished, and merges and checks anew. An integration branch that had moved already is recognised as caught up.
-- **A `land` that was cut off** is run again with the same name, and a push that had arrived counts, see [Landing](#landing). `save-pr` can be run again at any time.
+- **A `land-repo` that was cut off** is run again with the same name, and a push that had arrived counts, see [Landing](#landing). `save-pr` can be run again at any time.
 - **A damaged state file**, one that is not JSON or lacks what every state has, is refused by every command with its path and what is wrong, and is not written to. Put back an earlier copy, if you have one.
 
 ## Final diffs
@@ -298,11 +298,11 @@ The Orchestrator, a tab or the script can end at any moment. Run `/factory:build
 
 ## Landing
 
-Once every changed repo is approved: `catch-up`, then `land` for each repo, then the PR texts. `next` and `status` say which is next. All three are refused while the Build is paused, a Ticket is not merged, a Blocker is open, a document is not approved as it is, or a changed repo is neither approved as it is nor pushed.
+Once every changed repo is approved: `catch-up`, then `land-repo` for each repo, then the PR texts. `next` and `status` say which is next. All three are refused while the Build is paused, a Ticket is not merged, a Blocker is open, a document is not approved as it is, or a changed repo is neither approved as it is nor pushed.
 
 - **`catch-up`** fetches the main branch of each changed repo that is not pushed. Where it has commits that the integration branch lacks, it is merged in the worktree `worktrees/final_<repo>`, detached, and install, typecheck and test run there. Only when they pass does the integration branch move, from the commit it was at. Your checkouts and the integration branch are never checked out. When the content of the diff is the same afterwards, your approval stands. Otherwise the repo waits for you again, and `status` says why. One runs at a time, and `pause` ends its checks and leaves everything as it was.
 - **A conflict or a failed check** makes a fix Ticket that names the commit of the main branch to merge, with the files in conflict or the end of the output. The integration branch stays. Run `catch-up` again after the fix Ticket is merged.
-- **`land <repo> <branch>`** is your decision, so Claude Code asks you, and you confirm the name of the branch. It fetches first. It refuses when `catch-up` has not run for every changed repo or the main branch moved since, when the name is no branch name or is the main branch, and when the remote has a branch of that name, whatever its case. It pushes `<commit>:refs/heads/<branch>` and nothing else (no tags, no submodules), never forced, and your hooks run. Afterwards it asks the remote what the branch holds.
+- **`land-repo <repo> <branch>`** is your decision, so Claude Code asks you, and you confirm the name of the branch. It fetches first. It refuses when `catch-up` has not run for every changed repo or the main branch moved since, when the name is no branch name or is the main branch, and when the remote has a branch of that name, whatever its case. It pushes `<commit>:refs/heads/<branch>` and nothing else (no tags, no submodules), never forced, and your hooks run. Afterwards it asks the remote what the branch holds.
 - **A push that fails or is cut off** can be run again. With the same name, a branch that holds exactly the approved commit counts as pushed, as the state says that a push to it had begun. Another name starts anew. What git says is shown without the user, password or query of a URL.
 - **The PR text** is written by the Orchestrator to `docs/pr/<repo>.md` and saved with `save-pr <repo>`, once every changed repo is pushed. When several repos land, each text says which PR comes first and why.
 - **At the end** `next` and `status` say for each repo its branch, its commit and where its PR text is. You open and merge the PRs, and can delete the Feature folder once they are merged. The script never opens or merges a PR and never pushes to the main branch.
@@ -331,7 +331,7 @@ What the command line and the settings cannot do, unlike the factory: the sessio
 | Role | Refused |
 |---|---|
 | Every role | `turn-ended`, a push in any form (`git push`, `send-pack`, `subtree push`, an alias for it), any `gh`, naming `GIT_ALLOW_PROTOCOL` in a command, and changing the state file or its lock, by an edit or a shell command. Reading it is fine |
-| Every role but the Orchestrator | The decisions (`approve`, `confirm-repo`, `answer`, `start-over`, `land`), `catch-up`, `save-pr`, `init`, `open`, `build`, `next`, `pause`, `resume`, `news`, `draft-amendment`, `propose-amendment`, `reject-amendment`, `send-back`, worktree tools and `RemoteTrigger`. While the Ticket is paused or stopped: every tool but `Read`, `Glob` and `Grep` |
+| Every role but the Orchestrator | The decisions (`approve`, `confirm-repo`, `answer`, `start-over`, `land-repo`), `catch-up`, `save-pr`, `init`, `open`, `build`, `next`, `pause`, `resume`, `news`, `draft-amendment`, `propose-amendment`, `reject-amendment`, `send-back`, worktree tools and `RemoteTrigger`. While the Ticket is paused or stopped: every tool but `Read`, `Glob` and `Grep` |
 | Every role but `deslop` | `deslop-done` |
 | Every role but `reviewer` | `report-review` |
 | Every role but `orchestrator` | `accept-review`, `escalate-review`, `impact` |
@@ -349,7 +349,7 @@ The Orchestrator's decisions stay under the "ask" rule: the guard says nothing a
 
 ## Your decisions
 
-`approve`, `confirm-repo`, `answer`, `start-over` and `land` are your decisions. `init` writes "ask" rules for them into `.claude/settings.json` of the Feature folder, for Bash and PowerShell, so that Claude Code asks you in every permission mode, also when the command is part of a longer line or its name is quoted. The rules hold in sessions started in the Feature folder, such as the tab `open` makes, and in no other.
+`approve`, `confirm-repo`, `answer`, `start-over` and `land-repo` are your decisions. `init` writes "ask" rules for them into `.claude/settings.json` of the Feature folder, for Bash and PowerShell, so that Claude Code asks you in every permission mode, also when the command is part of a longer line or its name is quoted. The rules hold in sessions started in the Feature folder, such as the tab `open` makes, and in no other.
 
 ## Approvals
 

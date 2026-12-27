@@ -239,8 +239,10 @@ export interface FinalReview {
   /** Set when its report is taken. The review is not repeated. */
   read: { at: string; head: string } | null;
   notes: { title: string; text: string }[];
-  /** The user's approval, which holds while the diff has this fingerprint. */
-  /** `mergedIn` is set when "catch-up" changed the diff: the commit of the main branch that it merged. */
+  /**
+   * The user's approval, which holds while the diff has this fingerprint.
+   * `mergedIn` is set when "catch-up" changed the diff: the commit of the main branch that it merged.
+   */
   approval: { commit: string; fingerprint: string; at: string; mergedIn?: string } | null;
 }
 

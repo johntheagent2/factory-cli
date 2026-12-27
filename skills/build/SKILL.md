@@ -25,7 +25,7 @@ Here only the script starts agents, but for the subagent of an Impact check, as 
 - Never approve a final diff or send a repo back without the user's words for it.
 - Never merge, and never run `report-done` or `raise-blocker`, which are the Implementer's, `report-review`, which is the Reviewer's, or `deslop-done`, which is deslop's. `next` also starts deslop and drops its work when that fails, which needs nothing from you.
 - Never settle a Blocker yourself. Only the user decides.
-- Never push, and never open or merge a PR. Only `land` pushes, with a branch name that the user has confirmed.
+- Never push, and never open or merge a PR. Only `land-repo` pushes, with a branch name that the user has confirmed.
 - Never change the Spec, the design or a Ticket in `docs/` while the Build runs. Draft the change as under 5.
 
 ## 1. Start
@@ -201,7 +201,7 @@ Go on with the landing once `status` says that every changed repo is approved.
 
 ## 10. The landing
 
-`next` and `status` say which of these is next. A `catch-up` or `land` that was cut off, as when you were closed, is run again, `land` with the same name.
+`next` and `status` say which of these is next. A `catch-up` or `land-repo` that was cut off, as when you were closed, is run again, `land-repo` with the same name.
 
 ```
 catch-up
@@ -212,7 +212,7 @@ It takes the main branch of each changed repo in, and needs no decision. Run it 
 Then push each repo. Propose a name for its new branch by the repo's own conventions: what `CONTRIBUTING.md` says, and else the names of the branches on its remote (`git -C <repo> branch -r`) and its recent commits. Ask the user which name they want, and run it only with the name they have agreed to. Claude Code asks them to confirm it:
 
 ```
-land <repo> <branch>
+land-repo <repo> <branch>
 ```
 
 When it fails, pass on what git said, without changing anything in the clone yourself. It can be run again, with the same name or another.
