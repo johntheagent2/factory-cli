@@ -20,7 +20,7 @@ To try it in one session: `claude --plugin-dir <this folder>`.
 |---|---|
 | `init <name> <repo>... [--in <folder>]` | Makes `<folder>/<name>/` (by default in the current folder) with a clone of each repo. A repo is the path of your checkout or a URL |
 | `repo <name> (--change \| --read-only) (--git-network \| --no-git-network) [--install=..] [--typecheck=..] [--test=..]` | Records what you confirmed for one repo. It replaces all of it: a command left out is none |
-| `prove` | Runs the recorded commands of every repo on its main branch and records the result. Exits non-zero while the Build cannot start |
+| `prove` | Fetches each repo, fast-forwards its main branch, runs the recorded commands on it and records the result. Exits non-zero while the Build cannot start |
 
 `repo` and `prove` can be run again at any time before the Build.
 
@@ -31,6 +31,7 @@ To try it in one session: `claude --plugin-dir <this folder>`.
 - **`init` refuses** a repo without a remote or whose remote has no default branch with a commit, two repos with the same folder name, a folder that exists already, and a Feature folder inside a checkout you named. If any repo fails, all that was made is removed and each failing repo is named.
 - **The Build cannot start** while a repo is not confirmed, a repo that may change has no test command, or a command has not passed on the main branch. Recording other commands for a repo drops its result.
 - **The integration branch** `factory/<name>/integration` is made in the clone of a repo that may change, from the remote's default branch, without being checked out.
+- **`prove` proves the remote's main branch.** It first fetches it, fast-forwards the clone's main branch and moves the integration branch with it, so a main branch that was fixed on the remote needs no new `init`. It refuses a repo, leaves both branches as they were and drops its earlier result when the fetch fails, when the clone cannot be fast-forwarded, or when either branch has commits of its own. The other repos are still proven.
 - **One `prove` at a time.** Commands recorded while it runs are not marked as proven.
 - A refusal goes to stderr, says why and what to do instead, and exits non-zero.
 

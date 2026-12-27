@@ -104,7 +104,47 @@ export function ensureBranch(clonePath: string, branch: string, main: string): v
   if (!hasBranch(clonePath, branch)) git(clonePath, 'branch', '--no-track', branch, `refs/remotes/origin/${main}`);
 }
 
+const isAncestor = (clonePath: string, commit: string, of: string) =>
+  lineOrNull(clonePath, 'merge-base', '--is-ancestor', commit, of) !== null;
+
 /** Removes the branch if there is one. Git refuses when it has work that the main branch lacks. */
-export function removeBranch(clonePath: string, branch: string): void {
-  if (hasBranch(clonePath, branch)) git(clonePath, 'branch', '-d', branch);
+export function removeBranch(clonePath: string, branch: string, main: string): void {
+  if (!hasBranch(clonePath, branch)) return;
+  // The clone's own main branch can be behind the remote's, which the branch was made from.
+  const flag = isAncestor(clonePath, branch, `refs/remotes/origin/${main}`) ? '-D' : '-d';
+  git(clonePath, 'branch', flag, branch);
+}
+
+export function fetchMain(clonePath: string, main: string): void {
+  try {
+    git(clonePath, 'fetch', 'origin', `+refs/heads/${main}:refs/remotes/origin/${main}`);
+  } catch (error) {
+    throw new Refusal(
+      `could not fetch ${main} from its remote. Check the remote and the connection, then run "prove" again.\n${(error as Error).message}`,
+    );
+  }
+}
+
+/**
+ * Fast-forwards the checked out main branch to the remote's as last fetched, and moves `branch` with it if there is one.
+ * Refuses, with both as they were, when either has commits that the remote's lacks.
+ */
+export function fastForward(clonePath: string, main: string, branch: string): void {
+  const target = `refs/remotes/origin/${main}`;
+  const moving = hasBranch(clonePath, branch);
+  for (const each of moving ? [main, branch] : [main]) {
+    if (isAncestor(clonePath, `refs/heads/${each}`, target)) continue;
+    const back = each === main ? `reset --keep origin/${main}` : `branch -f ${branch} origin/${main}`;
+    throw new Refusal(
+      `${each} has commits of its own, which its remote's ${main} lacks. Keep them on another branch if you need them, run: git -C "${clonePath}" ${back}, then run "prove" again.`,
+    );
+  }
+  try {
+    git(clonePath, 'merge', '--ff-only', target);
+  } catch (error) {
+    throw new Refusal(
+      `${main} could not be fast-forwarded. Undo the changes in ${clonePath}, then run "prove" again.\n${(error as Error).message}`,
+    );
+  }
+  if (moving) git(clonePath, 'branch', '-f', branch, target);
 }

@@ -164,7 +164,7 @@ export async function recordRepo([name, ...rest]: string[], flags: Flags): Promi
     const branch = workspace.integrationBranchOf(state.feature);
     const clonePath = join(folder, name);
     if (role === 'change') workspace.ensureBranch(clonePath, branch, repo.main);
-    else workspace.removeBranch(clonePath, branch);
+    else workspace.removeBranch(clonePath, branch, repo.main);
     if (JSON.stringify(repo.commands) !== JSON.stringify(commands)) repo.proof = null;
     Object.assign(repo, { role, gitNetwork, commands });
     log(state, `repo ${name}: ${JSON.stringify({ role, gitNetwork, ...commands })}`);
@@ -196,17 +196,31 @@ function startProving(folder: string) {
     }
     state.proving = { pid: process.pid, startedAt: new Date().toISOString() };
     log(state, 'prove: started');
-    return recorded;
+    return { recorded, branch: workspace.integrationBranchOf(state.feature) };
   });
 }
 
 export async function prove(given: string[]): Promise<number> {
   if (given.length > 0) throw new Refusal('"prove" takes no arguments. It runs the commands of every repo.');
   const folder = findFeatureFolder(process.cwd());
-  const recorded = await startProving(folder);
+  const { recorded, branch } = await startProving(folder);
   try {
     for (const { name, main, commands } of recorded) {
       const clonePath = join(folder, name);
+      try {
+        workspace.fetchMain(clonePath, main);
+        // Under the lock, so that "repo" does not make or remove the branch meanwhile.
+        await updateState(folder, () => workspace.fastForward(clonePath, main, branch));
+      } catch (error) {
+        if (!(error instanceof Refusal)) throw error;
+        console.error(`Refused: ${name}: ${error.message}`);
+        // An earlier result says nothing about the main branch as it is now.
+        await updateState(folder, (state) => {
+          state.repos.find((each) => each.name === name)!.proof = null;
+          log(state, `prove ${name}: refused`);
+        });
+        continue;
+      }
       const commit = workspace.headCommit(clonePath);
       console.log(`${name}: running the commands on ${main}`);
       const failure = await runChecks(commandsOf(commands), clonePath);

@@ -68,6 +68,8 @@ Leave out a command the repo does not have. Every call replaces all that was rec
 prove
 ```
 
-It runs every recorded command on the main branch of each repo, which can take long, so run it in the background or with a long timeout. Done when it says that nothing stands in the way of the Build.
+For each repo with recorded commands it fetches the remote, fast-forwards the clone's main branch (the integration branch moves with it) and runs the commands there, which can take long, so run it in the background or with a long timeout. Done when it says that nothing stands in the way of the Build.
 
-When a command fails, show the user its output. Agree on a corrected command, then repeat steps 4 and 5. When the code on the main branch is what is broken, say so; do not edit anything in the clones.
+When a command fails, show the user its output. Agree on a corrected command, then repeat steps 4 and 5. When the code on the main branch is what is broken, say so; do not edit anything in the clones. Once it is fixed on the remote, run `prove` again.
+
+When it refuses a repo (the remote cannot be fetched, or the clone has commits or changes of its own), show the user the reason and what it says to do. Do not run a command that drops work before they agree.
