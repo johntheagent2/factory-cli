@@ -8,7 +8,7 @@ The rule for who is affected comes from the factory, and its test cases are rewr
 
 **Blocked by:** 07 (Refuse what each role must not do), 09 (Send failed checks and conflicts back to the Implementer)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A Blocker is raised with a problem, evidence, names in question, two or three options and a recommendation. An unknown name is refused, and no name at all is allowed
 - [ ] When the command ends, the Ticket is Paused, every running Affected Ticket is Stopped and its tab interrupted, and those not started are Held, at any depth of dependency

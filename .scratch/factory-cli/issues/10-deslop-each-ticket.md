@@ -6,7 +6,7 @@
 
 **Blocked by:** 09 (Send failed checks and conflicts back to the Implementer)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Deslop runs in a fresh session with the pinned skill, on the Ticket's worktree, after the Implementer reported done and before the checks
 - [ ] Its changes are commits of their own
