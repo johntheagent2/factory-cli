@@ -51,6 +51,7 @@ import {
   type Due,
   type Standing,
 } from './lifecycle.ts';
+import { dueFinals, finalLines } from './final.ts';
 
 export const listed = (lines: string[]) => lines.map((line) => `  ${line}`).join('\n');
 
@@ -123,7 +124,7 @@ function claim(state: State, { kind, ticket }: Due): void {
 type Action = (folder: string, name: string, skipped: Set<string>) => Promise<void>;
 
 /** Herdr shows the tab of a terminal a moment after it has started it. */
-async function tabShowing(terminal: string) {
+export async function tabShowing(terminal: string) {
   for (let tries = 0; tries < 20; tries++) {
     const tab = herdr.tabOf({ id: null, terminal });
     if (tab) return tab;
@@ -951,7 +952,7 @@ const merge: Action = async (folder, name) => {
  * Closes the tab of a session, which may be gone already. False, with the tab left open, when it holds a terminal that the
  * script did not start.
  */
-function closeTabOf(state: State, { tab: id, terminal }: { tab: string | null; terminal: string }): boolean {
+export function closeTabOf(state: State, { tab: id, terminal }: { tab: string | null; terminal: string }): boolean {
   const started = new Set(state.tickets.flatMap((ticket) => Object.values(ticket.sessions).map((each) => each.terminal)));
   started.add(terminal);
   const tab = herdr.tabOf({ id, terminal });
@@ -1059,20 +1060,22 @@ export async function next(given: string[]): Promise<number> {
     for (;;) {
       let raised: Blocker[] = [];
       let orchestrator: string | null = null;
-      const found = await updateState(folder, (state) => {
+      const { found, finals } = await updateState(folder, (state) => {
         raised = raiseStuck(state);
         orchestrator = state.orchestrator;
         settle(state.tickets);
-        const found = due(state.tickets, baselineProblems(folder, state).length > 0, skipped, isAlive);
+        const frozen = baselineProblems(folder, state).length > 0;
+        const found = due(state.tickets, frozen, skipped, isAlive);
         found.forEach((each) => claim(state, each));
-        return found.map(({ kind, ticket }) => ({ kind, name: ticket.name }));
+        const finals = dueFinals(folder, state, frozen, skipped);
+        return { found: found.map(({ kind, ticket }) => ({ kind, name: ticket.name })), finals };
       });
       for (const { number, ticket } of raised) {
         say(ticket, `raised Blocker ${number}. Show it to the user: blocker ${number}`);
         tellOrchestrator(orchestrator, `${ticket}: the script raised Blocker ${number}. Run "next".`);
       }
-      for (const { kind, name } of found) {
-        const action: Promise<void> = perform(folder, kind, name, skipped).then((done) => {
+      for (const run of [...found.map(({ kind, name }) => () => perform(folder, kind, name, skipped)), ...finals]) {
+        const action: Promise<void> = run().then((done) => {
           failed ||= !done;
           underWay.delete(action);
         });
@@ -1191,7 +1194,7 @@ function reviewLines(ticket: Ticket): string[] {
 }
 
 /** What may need somebody about a session that has not reported. One that is `owed` a turn may still be at "done". */
-function sessionProblem(terminal: string, owed: boolean, without = 'a report'): string | null {
+export function sessionProblem(terminal: string, owed: boolean, without = 'a report'): string | null {
   let standing;
   try {
     standing = herdr.standingOf(terminal);
@@ -1271,5 +1274,6 @@ export function ticketReport(folder: string, state: State): string {
     report.push(...reviewLines(ticket).map((line) => indented(line, '    ')));
     if (ticket.report) report.push(`    choices made alone:\n${indented(ticket.report.choices, '      ')}`);
   }
+  report.push(...finalLines(folder, state));
   return report.join('\n');
 }

@@ -5,6 +5,7 @@
  */
 import { findFeatureFolder, readState } from './state.ts';
 import * as herdr from './herdr.ts';
+import { finalRepoOf } from './places.ts';
 
 /** The Step at which a Ticket waits for the session of a role, and what to tell the Orchestrator when its turn ends. */
 const waits = {
@@ -20,6 +21,13 @@ export async function turnEnded(
   try {
     const session = Object.hasOwn(waits, role) ? waits[role as keyof typeof waits] : undefined;
     const state = await readState(findFeatureFolder(String(folder)));
+    const final = finalRepoOf(state, name);
+    if (final) {
+      const { reading, read } = state.finals.find((each) => each.repo === final) ?? {};
+      if (role === 'reviewer' && reading && !read && state.orchestrator) {
+        herdr.send(state.orchestrator, `${final}: its final Reviewer ended its turn without "report-review". Run "next".`);
+      }
+    }
     const ticket = state.tickets.find((each) => each.name === name);
     const over = (role === 'deslop' && ticket?.deslop?.outcome !== null) || (role === 'reviewer' && !ticket?.review?.reading);
     if (session && ticket?.state === 'running' && ticket.step === session.step && !over && state.orchestrator) {

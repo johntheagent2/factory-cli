@@ -3,6 +3,7 @@ import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 // Each module is loaded only by the command that needs it: the guard runs on every tool call of an agent.
 const script = () => import('./commands.ts');
 const amendments = () => import('./amendments.ts');
+const final = () => import('./final.ts');
 import { Refusal } from './refusal.ts';
 
 interface Command {
@@ -49,13 +50,19 @@ const commands: Record<string, Command> = {
   'report-review': { usage: 'report-review <file>', options: {}, run: async (args) => (await script()).reportReview(args) },
   'accept-review': { usage: 'accept-review <ticket> "<reason>"', options: {}, run: async (args) => (await script()).acceptReview(args) },
   'escalate-review': { usage: 'escalate-review <ticket>', options: {}, run: async (args) => (await script()).escalateReview(args) },
-  show: { usage: 'show <spec|design|breakdown>', options: {}, run: async (args) => (await script()).show(args) },
+  show: { usage: 'show <spec|design|breakdown> | show final <repo>', options: {}, run: async (args) => (await script()).show(args) },
   approve: {
-    usage: 'approve <spec|design|breakdown> <fingerprint> | approve amendment <blocker> <fingerprint> "<answer>"',
+    usage:
+      'approve <spec|design|breakdown> <fingerprint> | approve amendment <blocker> <fingerprint> "<answer>" | approve final <repo> <fingerprint>',
     options: {},
     decision: true,
-    run: async (args) => (args[0] === 'amendment' ? (await amendments()).approveAmendment(args.slice(1)) : (await script()).approve(args)),
+    run: async (args) => {
+      if (args[0] === 'amendment') return (await amendments()).approveAmendment(args.slice(1));
+      if (args[0] === 'final') return (await final()).approveFinal(args.slice(1));
+      return (await script()).approve(args);
+    },
   },
+  'send-back': { usage: "send-back <repo> '<comments>'", options: {}, run: async (args) => (await final()).sendBack(args) },
   'draft-amendment': { usage: 'draft-amendment <blocker>', options: {}, run: async (args) => (await amendments()).draftAmendment(args) },
   'propose-amendment': { usage: 'propose-amendment <blocker>', options: {}, run: async (args) => (await amendments()).proposeAmendment(args) },
   'reject-amendment': { usage: 'reject-amendment <blocker>', options: {}, run: async (args) => (await amendments()).rejectAmendment(args) },

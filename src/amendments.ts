@@ -135,7 +135,8 @@ function checkDraft(folder: string, state: State, draft: Files) {
   }));
   const read = readBreakdown({ tickets: files, spec: textOf(draft, 'docs/spec.md'), design, repos: state.repos, folder });
   problems.push(...read.problems);
-  for (const ticket of state.tickets) {
+  // A fix Ticket is in the state only, so the breakdown does not name it.
+  for (const ticket of state.tickets.filter((each) => !each.fix)) {
     const now = read.tickets.find((each) => each.name === ticket.name);
     if (!now) {
       problems.push(`The draft removes or renames the Ticket ${ticket.name}. A Ticket stays: put ${ticketFile(ticket.name)} back.`);
@@ -282,12 +283,14 @@ function commitDocuments(folder: string, draft: Files, changed: string[], messag
 
 /** Takes over the Tickets as the breakdown now reads. Each keeps its state and work, and new ones are added. */
 function readAgain(state: State, tickets: ReturnType<typeof readBreakdown>['tickets']): void {
+  const fixes = state.tickets.filter((ticket) => ticket.fix);
   state.tickets = tickets.map((read) => {
     const ticket = state.tickets.find((each) => each.name === read.name);
     if (!ticket) return unstarted(read);
     const { title, dependencies, provides, uses } = read;
     return Object.assign(ticket, { title, repo: read.repo!, dependencies, provides, uses });
   });
+  state.tickets.push(...fixes);
   // A Ticket that is new, or declares or depends on other things, may fall under a Blocker that is still open.
   for (const blocker of state.blockers.filter(unsettled)) {
     const now = affectedTickets(state.tickets, blocker.ticket, blocker.inQuestion);

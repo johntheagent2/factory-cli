@@ -238,6 +238,22 @@ export function addWorktree(clonePath: string, folder: string, branch: string, f
   else git(clonePath, 'worktree', 'add', '--no-track', '-b', branch, folder, from);
 }
 
+/** A worktree of the clone with no branch, at the commit. The one that is there already is moved to it. */
+export function addDetachedWorktree(clonePath: string, folder: string, commit: string): void {
+  if (existsSync(resolve(folder, '.git'))) return void git(folder, 'checkout', '--force', '--detach', commit);
+  git(clonePath, 'worktree', 'prune');
+  git(clonePath, 'worktree', 'add', '--detach', folder, commit);
+}
+
+export const mergeBaseOf = (clonePath: string, one: string, other: string) => git(clonePath, 'merge-base', one, other);
+
+/** The diff between two commits, the same whatever the user's git config says of how a diff is written. */
+export const diffBetween = (clonePath: string, from: string, to: string): Buffer =>
+  output(clonePath, [
+    ...['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--full-index', '--unified=3'],
+    ...['--diff-algorithm=myers', '--src-prefix=a/', '--dst-prefix=b/', from, to],
+  ]);
+
 export const commitOf = (clonePath: string, ref: string) => git(clonePath, 'rev-parse', '--verify', `${ref}^{commit}`);
 
 /** What the worktree holds that is not committed, untracked files included, a line for each file. */

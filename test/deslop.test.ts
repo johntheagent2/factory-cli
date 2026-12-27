@@ -55,7 +55,7 @@ describe('a Ticket that is reported done', () => {
     expect(second).toContain(`${name}: merged`);
     expect(second).toMatch(/deslop: kept\r?\n {6}[0-9a-f]{7,} Add hello.txt/);
     expect(git(clone, 'show', `${integration}:hello.txt`)).toBe('hello');
-    expect(fake.tabs().map((each) => each.id)).toEqual(['tb-user']);
+    expect(fake.tabs().map((each) => each.name)).toEqual(['1', 'web final review']);
   });
 
   it('goes on when deslop changes nothing', async () => {
@@ -205,7 +205,7 @@ describe('a deslop whose session is over without its command', () => {
     expect(filesOf(clone)).not.toContain('half.txt');
     expect(git(clone, 'show', `${integration}:hello.txt`)).toBe('hello\nslop');
     expect(git(implementer.worktree, 'status', '--porcelain')).toBe('');
-    expect(fake.tabs().map((each) => each.id)).toEqual(['tb-user']);
+    expect(fake.tabs().map((each) => each.name)).toEqual(['1', 'web final review']);
   });
 
   it('keeps its worktree until its tab is closed', async () => {

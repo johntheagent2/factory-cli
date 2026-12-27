@@ -474,7 +474,7 @@ function scriptDenial({ role, commands }: Session, command: string): Denial | nu
       own,
     );
   }
-  if (['init', 'open', 'build', 'next', 'draft-amendment', 'propose-amendment', 'reject-amendment'].includes(command)) {
+  if (['init', 'open', 'build', 'next', 'draft-amendment', 'propose-amendment', 'reject-amendment', 'send-back'].includes(command)) {
     return deny(`Do not run "${command}". It belongs to the Orchestrator, and whoever runs "next" takes its place.`, own);
   }
   if (/^[$%]/.test(command)) {
