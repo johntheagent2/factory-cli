@@ -76,6 +76,8 @@ These are reported and left as they were, while the other skills go on:
 
 To take such a change, do it by hand: put the new files in `upstream/originals/<name>/`, adapt `skills/<name>/` (and write its patch again, unless it is adapted), set `commit` and `version` in `sources.json`, run `npm test` and commit. For a licence, also replace the copy in `upstream/licenses/`. Until the new commit is recorded, the change is reported again.
 
+By hand for `archify`: put all new files in `skills/archify/` with the changes on top, keep in `upstream/originals/archify/` only the new originals of the files the patch touches, and put the `digest` that the failing test names as received into `sources.json`. Commit with `git add -f skills/archify`, as it has `.gitignore` files of its own.
+
 It does nothing while `skills/` or `upstream/` have uncommitted changes, when an original cannot be fetched, or before `npm install`. When the skill tests fail on the result it offers no commit: update the other skills by name, and that one by hand.
 
 **The installed plugin** is read from this folder when it was installed from a marketplace that is this folder, or loaded with `--plugin-dir`. It has the update in the next session, or after `/reload-plugins`.
