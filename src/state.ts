@@ -1,4 +1,4 @@
-import { existsSync, linkSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Refusal } from './refusal.ts';
@@ -323,21 +323,33 @@ function holderOf(lock: string): number | null {
 }
 
 /**
- * Removes a lock whose process is gone. Only the holder of a second lock does so, and it looks again first, so that no
- * two processes can remove each other's new lock.
+ * Removes the lock of a process that is `gone`. Only the holder of a second lock does so, and it looks again first, so
+ * that no two processes can remove each other's new lock. The process has to be known as gone before this look: one that
+ * is alive may release the lock and end just after it, and then the lock is another's.
  */
-function breakStale(lock: string): void {
+function breakStale(lock: string, gone: number): void {
   const breaking = `${lock}.break`;
   if (!claim(breaking)) {
     const other = holderOf(breaking);
-    if (other !== null && !isAlive(other)) rmSync(breaking, { force: true });
+    if (other !== null && !isAlive(other) && holderOf(breaking) === other) rmSync(breaking, { force: true });
     return;
   }
   try {
-    const holder = holderOf(lock);
-    if (holder !== null && !isAlive(holder)) rmSync(lock, { force: true });
+    if (holderOf(lock) === gone) rmSync(lock, { force: true });
   } finally {
     rmSync(breaking, { force: true });
+  }
+}
+
+/**
+ * Removes the lock of this process. Windows may answer that the file is busy and delete it all the same, so each try
+ * looks whose lock it is: by then it may be another's.
+ */
+function release(lock: string): void {
+  try {
+    if (readFileSync(lock, 'utf8') === String(process.pid)) unlinkSync(lock);
+  } catch (error) {
+    if (codeOf(error) !== 'ENOENT') throw error;
   }
 }
 
@@ -346,7 +358,7 @@ async function locked<T>(lock: string, waitMs: number, held: string, run: () => 
   const until = Date.now() + waitMs;
   while (!claim(lock)) {
     const holder = holderOf(lock);
-    if (holder !== null && !isAlive(holder)) breakStale(lock);
+    if (holder !== null && !isAlive(holder)) breakStale(lock, holder);
     else if (Date.now() > until) {
       throw new Refusal(
         `${held} is locked by process ${holder}. Run the command again once it ends, or delete ${lock} if it is no command of this script.`,
@@ -357,7 +369,7 @@ async function locked<T>(lock: string, waitMs: number, held: string, run: () => 
   try {
     return await run();
   } finally {
-    await patiently(() => rmSync(lock, { force: true }));
+    await patiently(() => release(lock));
   }
 }
 
