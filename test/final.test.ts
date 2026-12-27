@@ -518,6 +518,11 @@ describe('a final Reviewer whose session ended', () => {
     expect(await again()).toHaveLength(3);
     expect(await run('status')).toContain('has ended without "report-review"');
     expect((await factoryWith(fake.env, folder, 'news')).stdout).toContain('Tell the user.');
+
+    expect(await run('status')).toContain('run "build" and "next" to try again');
+    expect(await run('build')).toContain('web: the session of its final Reviewer is tried again');
+    await run('next');
+    expect(reviewers(fake)).toHaveLength(4);
   });
 
   it('is not opened while the Build is paused', async () => {

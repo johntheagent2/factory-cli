@@ -1,7 +1,11 @@
 import type { AffectedTicket, Blocker, State, Ticket, TicketState } from './state.ts';
 
-/** Contracts and Spec items share one namespace, in which case and surrounding space do not count. */
-export const nameKey = (name: string) => name.trim().toLowerCase();
+/**
+ * Contracts and Spec items share one namespace, in which case and space do not count, nor the zeros before the number of
+ * a story.
+ */
+export const nameKey = (name: string) =>
+  name.trim().toLowerCase().replace(/\s+/g, ' ').replace(/^story 0*(?=\d+$)/, 'story ');
 
 /** A Blocker that is not settled keeps its Tickets waiting. */
 export const unsettled = (blocker: Blocker) => !blocker.settled;

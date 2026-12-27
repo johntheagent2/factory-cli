@@ -88,7 +88,7 @@
     "licence": "Apache-2.0",
     "licenceFile": "licenses/elephant-goldfish-model.txt",
     "adapted": true,
-    "change": "Only the review of a Spec is kept, and it answers in text to the plugin's goldfish skill, without modes or severities."
+    "change": "Only the review of a Spec is kept, and it answers in text to the plugin's goldfish skill, without modes or severities. It reads the decisions in docs/adr/ beside the glossary."
   },
   {
     "skill": "spec-zoom-out",

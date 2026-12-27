@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, wr
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Refusal } from './refusal.ts';
 import { runChecks } from './checks.ts';
-import { createState, findFeatureFolder, isAlive, readState, log, stateName, updateState, type Blocker, type Commands, type DocumentKind, type Repo, type State, type Ticket } from './state.ts';
+import { createState, findFeatureFolder, isAlive, readState, log, stateName, ticketOf, updateState, type Blocker, type Commands, type DocumentKind, type Repo, type State, type Ticket } from './state.ts';
 import * as workspace from './workspace.ts';
 import { designProblems, knownNames, numbered, readBlockerFile, readBreakdown, readReviewFile, sectionOf } from './tickets.ts';
 import { applyBlockers, concerns, raiseBlocker, unsettled } from './blockers.ts';
@@ -10,10 +10,12 @@ import { guardSettings, plugin, reportsOf, worktreeOf } from './sessions.ts';
 import { finalRepoOf } from './places.ts';
 import { baselineProblems, commandsOf, haltStopped, listed, send, standingLine, tellOrchestrator, ticketReport, writeFindings } from './next.ts';
 import * as herdr from './herdr.ts';
-import { handedOver, takeOver } from './reopen.ts';
+import { rebuildProblems, takeTickets } from './amendments.ts';
+import { countAnew, handedOver, takeOver } from './reopen.ts';
 import {
   approvedFiles,
   changesSince,
+  commitNotes,
   documentKinds,
   documents,
   filesOf,
@@ -336,6 +338,7 @@ function problemsOf(folder: string, state: State, kind: DocumentKind, files: Fil
     const spec = onDisk('spec', 'docs/spec.md');
     const design = onDisk('design', 'docs/design.md');
     problems.push(...readBreakdown({ tickets, spec, design, repos: state.repos, folder }).problems);
+    if (state.build) problems.push(...rebuildProblems(folder, state));
   }
   return problems;
 }
@@ -383,6 +386,7 @@ export async function approve([name, given, ...rest]: string[]): Promise<number>
     if (present(files.map((file) => file.path)) && fingerprint !== given) problems.unshift(changed());
     if (problems.length > 0) throw new Refusal(`The ${title} is not approved:\n${listed(problems)}`);
 
+    commitNotes(folder, state.feature);
     const message = `Feature ${state.feature}: approve the ${title}`;
     const commit = workspace.commitOnly(folder, roots, belongs, files.map((file) => file.path), message);
     const held = files.map(({ path }) => ({ path, content: workspace.fileAt(folder, commit, path) }));
@@ -395,6 +399,8 @@ export async function approve([name, given, ...rest]: string[]): Promise<number>
       at: new Date().toISOString(),
     };
     log(state, `approve ${kind}: ${fingerprint} at ${commit}`);
+    // What is approved during the Build is what is built.
+    if (state.build && kind === 'breakdown') takeTickets(state, ticketsOf(folder, state));
     return commit;
   });
 
@@ -466,10 +472,12 @@ function ticketsOf(folder: string, state: State): Ticket[] {
 export async function build(given: string[]): Promise<number> {
   if (given.length > 0) throw new Refusal('"build" takes no arguments.');
   const folder = findFeatureFolder(process.cwd());
+  let started = '';
   const message = await updateState(folder, (state) => {
     if (state.build) {
       takeOver(state);
-      return `The Build started already, at ${state.build.startedAt}. Nothing changed. Go on with "next".`;
+      started = state.build.startedAt;
+      return '';
     }
     if (state.proving && isAlive(state.proving.pid)) throw new Refusal('"prove" is running. Wait for it to end.');
     const problems = [...obstacles(state), ...baselineProblems(folder, state)];
@@ -481,7 +489,12 @@ export async function build(given: string[]): Promise<number> {
     log(state, `build: ${state.tickets.map((ticket) => ticket.name).join(', ')}`);
     return `The Build has started, with ${state.tickets.length} Ticket(s). Go on with "next".`;
   });
-  console.log(message);
+  if (!started) console.log(message);
+  else {
+    const tried = await countAnew(folder);
+    const already = `The Build started already, at ${started}.`;
+    console.log([...tried, tried.length > 0 ? already : `${already} Nothing changed.`, 'Go on with "next".'].join(' '));
+  }
   return 0;
 }
 
@@ -503,8 +516,7 @@ export async function reportDone([file, ...rest]: string[]): Promise<number> {
   const path = resolve(file);
 
   const { orchestrator, step } = await updateState(folder, (state) => {
-    const ticket = state.tickets.find((each) => each.name === name);
-    if (!ticket) throw new Refusal(`The Build has no Ticket "${name}".`);
+    const ticket = ticketOf(state, name);
     if (ticket.state !== 'running' || ticket.step !== 'build') {
       const step = ticket.step ? `, at step ${ticket.step}` : '';
       throw new Refusal(`No report is expected: ${name} is ${ticket.state}${step}. End your turn.`);
@@ -581,8 +593,7 @@ export async function reportReview([file, ...rest]: string[]): Promise<number> {
   if (repo) return reportFinalReview(folder, repo, path);
 
   const taken = await updateState(folder, (state) => {
-    const ticket = state.tickets.find((each) => each.name === name);
-    if (!ticket) throw new Refusal(`The Build has no Ticket "${name}".`);
+    const ticket = ticketOf(state, name);
     const { review } = ticket;
     if (ticket.state !== 'running' || ticket.step !== 'review' || !review?.reading) {
       const step = ticket.step ? `, at step ${ticket.step}` : '';
@@ -647,8 +658,7 @@ export async function reportReview([file, ...rest]: string[]): Promise<number> {
 
 /** The Ticket whose findings wait for the Orchestrator. */
 function judged(state: State, name: string): Ticket {
-  const ticket = state.tickets.find((each) => each.name === name);
-  if (!ticket) throw new Refusal(`The Build has no Ticket "${name}".`);
+  const ticket = ticketOf(state, name);
   if (ticket.state === 'running' && ticket.step === 'review' && ticket.review?.judge) return ticket;
   throw new Refusal(`No findings of ${name} wait for a judgement. "status" shows what each Ticket waits for.`);
 }
@@ -705,8 +715,7 @@ export async function deslopDone(given: string[]): Promise<number> {
   const worktree = worktreeOf(folder, name);
 
   const orchestrator = await updateState(folder, (state) => {
-    const ticket = state.tickets.find((each) => each.name === name);
-    if (!ticket) throw new Refusal(`The Build has no Ticket "${name}".`);
+    const ticket = ticketOf(state, name);
     const { deslop } = ticket;
     if (ticket.state !== 'running' || ticket.step !== 'deslop' || !deslop || deslop.outcome !== null) {
       throw new Refusal(`No deslop of ${name} is expected. End your turn.`);
@@ -775,8 +784,7 @@ export async function raiseBlockerCommand([file, ...rest]: string[]): Promise<nu
         'A final review raises no Blocker, as there is no Ticket to pause. Write it under "## Notes" with a title that begins "For the user:", and run "report-review".',
       );
     }
-    const ticket = state.tickets.find((each) => each.name === name);
-    if (!ticket) throw new Refusal(`The Build has no Ticket "${name}".`);
+    const ticket = ticketOf(state, name);
     // At review the Reviewer is at work, and before that the Implementer.
     const reviewing = ticket.step === 'review' && Boolean(ticket.review?.reading);
     const caller = process.env.FACTORY_ROLE;

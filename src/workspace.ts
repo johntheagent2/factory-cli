@@ -182,8 +182,11 @@ export function commitOnly(
 ): string {
   const staged = paths(folder, 'ls-files', '-z', '--', ...roots).filter(belongs);
   const all = [...new Set([...onDisk, ...staged, ...filesAt(folder, 'HEAD', roots).filter(belongs)])];
+  // Given no files, git takes all there are.
+  if (all.length === 0) return '';
   // A file that is neither on disk nor in the index is removed from it already, and "add" knows nothing of it.
-  literal(folder, 'add', '--all', '--force', '--', ...new Set([...onDisk, ...staged]));
+  const present = [...new Set([...onDisk, ...staged])];
+  if (present.length > 0) literal(folder, 'add', '--all', '--force', '--', ...present);
   const changed = paths(folder, 'diff', '--cached', '--name-only', '--no-renames', '-z', 'HEAD', '--', ...all);
   if (changed.length > 0) literal(folder, 'commit', '-m', message, '--only', '--', ...changed);
   return literal(folder, 'log', '-1', '--format=%H', '--', ...all);
@@ -316,6 +319,20 @@ export const commitsBetween = (worktree: string, from: string, to: string) =>
 export const nothingOnTopOf = (worktree: string, commit: string, integration: string) =>
   isAncestor(worktree, commit, 'HEAD') &&
   git(worktree, 'rev-list', '--count', '--no-merges', 'HEAD', `^${commit}`, `^${integration}`) === '0';
+
+/**
+ * Where the diff of a Ticket's `commit` begins: at `takenIn`, a commit of the main branch that the Ticket was told to
+ * merge, once it holds it, and else at `base`.
+ */
+export const diffStart = (clonePath: string, takenIn: string | undefined, base: string, commit: string) =>
+  takenIn && isAncestor(clonePath, takenIn, commit) ? takenIn : base;
+
+/** The oldest merge commit on what is checked out that took the commit in as a parent, if there is one. */
+export const mergeThatTook = (worktree: string, commit: string) =>
+  git(worktree, 'rev-list', '--merges', '--parents', 'HEAD', `^${commit}`)
+    .split('\n')
+    .map((line) => line.split(' '))
+    .findLast(([, , ...taken]) => taken.includes(commit))?.[0];
 
 /** Whether what is checked out holds the commit. */
 export const holds = (worktree: string, commit: string) => isAncestor(worktree, commit, 'HEAD');

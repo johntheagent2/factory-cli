@@ -34,7 +34,7 @@ Here only the script starts agents, but for the subagent of an Impact check, as 
 build
 ```
 
-It needs the three approvals and proven commands. On a Build that has started already it starts nothing anew, so run it also to carry on.
+It needs the three approvals and proven commands. On a Build that has started already it starts nothing anew, so run it also to carry on. It then also tries again each session that was left to the user, as under 3.
 
 **Carrying on** in a new session, after a crash or a full context, run these: `build`, `status`, `next`, and then `news` as under 2. `build` makes you the Orchestrator, to whom the tabs report from then on, and `next` opens sessions again that ended. Then tell the user in a few lines where things stand and which Blockers are open. Ask nothing that the state can tell.
 
@@ -71,14 +71,14 @@ After each run, tell the user in a few lines what waits for them and in which ta
 
 - **A tab waits for the user**, such as for the question whether to trust the folder, also when Herdr gives the session no status: name the tab. Never answer a session's prompt for them, and type nothing into it.
 - **A session finished without a report or failed**: say so and name the tab, where they read what it needs.
-- **A session ended**: `next` opens it again, which needs nothing from you. When the script says it has ended and does not say that `next` opens it, tell the user.
+- **A session ended**: `next` opens it again, which needs nothing from you. When the script says that it ended twice before its first turn was over, tell the user, who reads in its tab why. Only after telling them, run `build` and then `next` to try it again.
 - **A failed check or a conflict** needs nothing from you: `next` sends it to the Implementer, at most three times for a Ticket. Say in a line which Ticket has which fix attempt. After the third, or when a worktree left its branch, the script raises a Blocker.
 - **An open Blocker** is for the user to decide, as under 4.
 - **An Impact check** is due: run it as under 8.
 - **A review** needs nothing from you: `next` opens the Reviewer's tab, and the findings go to the Implementer without you. When findings are left after two Fix rounds, judge them as under 7.
 - **A failure that is not sent**: `next` says why, such as that Herdr refused, or that the session is at a prompt. Run `next` again once that is put right.
 - **A first message that was lost** is sent again by `next`, once. When the session still does nothing, tell the user to write in its tab.
-- **A document that is not approved as it is**: nothing starts or merges. Show what differs, and let the user decide whether to approve it again or put it back.
+- **A document that is not approved as it is**: nothing starts or merges. Show what differs, and let the user decide whether to approve it again or put it back. A breakdown that is approved again is what is built: its new Tickets are added. It is refused when it changes or removes a Ticket that has begun or is merged, which goes through an Amendment once a Blocker is open.
 
 ## 4. A Blocker
 
@@ -181,7 +181,7 @@ Tell them, in plain words:
 - where to read the diff: the file, and the git command
 - how large it is
 - what the Implementers decided alone
-- the notes, those beginning "For the user:" first, and the reviews that were accepted with a reason
+- the notes, and the reviews that were accepted with a reason. Point out each note that begins "For the user:" by name, before the others: it is a Breaking Change or Default Change that the design does not list
 
 Then ask whether they approve it or want changes. Only when they have said that they approve, run it with the fingerprint that was shown. Claude Code asks them to confirm it:
 
@@ -221,7 +221,7 @@ Then write the PR text of each repo to `docs/pr/<repo>.md`.
 
 Call the Skill tool with "factory:pr" and write by it, then call the Skill tool with "factory:humanizer" on what you wrote.
 
-Follow the repo's own conventions first: a PR template, `CONTRIBUTING.md`, recent commits. The text says what the design lists under "Breaking changes" for that repo. When several repos land, each text says which PR comes first and why: the repo that provides a Contract comes before the one that uses it. Save each:
+Follow the repo's own conventions first: a PR template, `CONTRIBUTING.md`, recent commits. The text says what the design lists under "Breaking changes" for that repo, and beside it each Breaking Change or Default Change of a note of `show final <repo>` that begins "For the user:" and that the user accepted by approving the diff. When several repos land, each text says which PR comes first and why: the repo that provides a Contract comes before the one that uses it. Save each:
 
 ```
 save-pr <repo>

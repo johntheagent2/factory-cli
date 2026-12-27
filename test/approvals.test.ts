@@ -39,10 +39,10 @@ describe('approve', () => {
   it('commits exactly the files of the document, and leaves the rest as it was', async () => {
     const folder = await feature();
     write(folder, 'docs/spec.md', spec);
-    write(folder, 'docs/GLOSSARY.md', 'terms\n');
+    write(folder, 'docs/other.md', 'other\n');
     write(folder, 'docs/design.md', design());
     write(folder, 'docs/issues/01-a.md', 'a\n');
-    git(folder, 'add', 'docs/GLOSSARY.md');
+    git(folder, 'add', 'docs/other.md');
 
     await approve(folder, 'spec');
 
@@ -50,9 +50,36 @@ describe('approve', () => {
     expect(git(folder, 'status', '--porcelain', '-uall').split('\n').sort()).toEqual([
       '?? docs/design.md',
       '?? docs/issues/01-a.md',
-      'A  docs/GLOSSARY.md',
+      'A  docs/other.md',
     ]);
     expect(stateOf(folder).approvals.spec.commit).toBe(head(folder));
+  });
+
+  it('first commits the glossary, the ADRs and the research notes, on their own, and no change to them lapses it', async () => {
+    const folder = await feature();
+    write(folder, 'docs/spec.md', spec);
+    write(folder, 'docs/GLOSSARY.md', 'terms\n');
+    write(folder, 'docs/adr/0001-greet.md', 'Greet.\n');
+    write(folder, 'docs/research/greetings.md', 'Notes.\n');
+    const notes = ['docs/GLOSSARY.md', 'docs/adr/0001-greet.md', 'docs/research/greetings.md'];
+    const filesOf = (commit: string) => git(folder, 'show', '--name-only', '--format=', commit).split('\n').filter(Boolean);
+
+    await approve(folder, 'spec');
+
+    expect(filesOf('HEAD')).toEqual(['docs/spec.md']);
+    expect(filesOf('HEAD~1')).toEqual(notes);
+    expect(git(folder, 'status', '--porcelain', '-uall')).toBe('');
+
+    write(folder, 'docs/GLOSSARY.md', 'more terms\n');
+    rmSync(join(folder, 'docs/research'), { recursive: true });
+    expect(await ok(folder, 'status')).toContain('Spec: approved');
+    write(folder, 'docs/design.md', design());
+    await approve(folder, 'design');
+
+    expect(filesOf('HEAD')).toEqual(['docs/design.md']);
+    expect(filesOf('HEAD~1')).toEqual(['docs/GLOSSARY.md', 'docs/research/greetings.md']);
+    expect(await ok(folder, 'status')).toContain('Spec: approved');
+    expect(stateOf(folder).approvals.design.commit).toBe(head(folder));
   });
 
   it('records the commit that holds the files, without a new one, when they are committed already', async () => {

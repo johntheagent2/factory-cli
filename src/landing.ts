@@ -6,6 +6,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unsettled } from './blockers.ts';
+import { commitNotes } from './lifecycle.ts';
 import { endCommands, endCommandsWhenInterrupted, runChecks } from './checks.ts';
 import { addFixTicket, approvalHolds, changedRepos, unmerged } from './final.ts';
 import { baselineProblems, commandsOf, listed } from './next.ts';
@@ -127,6 +128,7 @@ async function catchUpRepo(folder: string, repo: Repo): Promise<void> {
         : `The merge has no conflicts, and then "${failure!.command}" exited ${failure!.exitCode}. The end of its output:\n\n\`\`\`\n${failure!.output}\n\`\`\``;
       const text = `The ${main} branch moved, and it cannot be taken in as it is. Merge its commit ${upstream} into your branch (git merge ${upstream}), ${conflicts.length > 0 ? 'resolve the conflicts' : 'make the checks pass'} and commit.\n\n${why}\n`;
       const fix = addFixTicket(folder, now, name, `Take ${main} into ${name}`, text);
+      fix.takesIn = upstream;
       const what = conflicts.length > 0 ? `conflicts with ${integration} in ${conflicts.join(', ')}` : `fails "${failure!.command}" once merged in`;
       return `${name}: ${main} ${what}. ${fix.name} is to put it right, and ${integration} stays as it was. Run "next", and "catch-up" again once it is merged.`;
     }
@@ -276,6 +278,7 @@ export async function savePr([name, ...rest]: string[]): Promise<number> {
     if (!existsSync(file) || !readFileSync(file, 'utf8').trim()) {
       throw new Refusal(`There is no text in ${file}. Write it with /factory:pr, then /factory:humanizer.`);
     }
+    commitNotes(folder, state.feature);
     landingFor(state, name).text = workspace.commitOnly(folder, ['docs/pr'], (each) => each === path, [path], `Feature ${state.feature}: the PR text of ${name}`);
     log(state, `save-pr ${name}`);
   });

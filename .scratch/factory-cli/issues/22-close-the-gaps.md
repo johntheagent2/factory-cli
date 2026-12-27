@@ -17,3 +17,7 @@
 - [ ] Each command says in the one table who may run it, and one that says nothing is refused to every agent but the Orchestrator
 - [ ] A name of a Ticket that does not exist is refused with the names that do
 - [ ] The README, the guide and the skills agree with this
+
+## Comments
+
+**A deliberate change from story 61.** A Breaking Change or Default Change that only the final review finds does not come to the user as a Blocker, as there is no Ticket to pause. It stays a note that begins "For the user:". `show final` shows it before the approval, the Orchestrator points it out by name, and the PR text lists those the user accepted, beside the design's.
