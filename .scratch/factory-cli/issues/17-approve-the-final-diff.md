@@ -6,7 +6,7 @@
 
 **Blocked by:** 11 (Review each Ticket)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] The review of the whole diff starts by itself after the last merge, once for each changed repo
 - [ ] Findings that must be fixed become one fix Ticket for that repo, which is built, deslopped, checked, reviewed and merged like any other. The review of the whole diff is not repeated

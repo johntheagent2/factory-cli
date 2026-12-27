@@ -6,7 +6,7 @@
 
 **Blocked by:** 11 (Review each Ticket), 12 (Raise a Blocker, stop who is affected, answer and resume)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] While a Blocker that names something is open, a Ticket about to merge first gets an Impact check by a read-only agent, also one that started after the Blocker
 - [ ] "Not affected" lets it merge. "Affected" and "unclear" stop it with its work kept, and Hold what depends on it
