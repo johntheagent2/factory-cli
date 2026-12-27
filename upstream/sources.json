@@ -121,6 +121,16 @@
     "change": "It writes to the Feature folder's docs/issues/, one repo for each Ticket, with the Repo, Blocked by, Provides and Uses lines that the script reads, needs an approved design, checks the files with the script and has factory:goldfish review them. Without an issue tracker it points to /factory:init. The variant for an issue tracker on the web is left out."
   },
   {
+    "skill": "deslop",
+    "repo": "michael-denyer/pstack-claude",
+    "path": "plugins/pstack/skills/deslop",
+    "commit": "1fab7c970e33b977a4abe2cf2a78b84038a29d9b",
+    "version": "1.0.1",
+    "licence": "MIT",
+    "licenceFile": "licenses/pstack-cursor-team-kit.txt",
+    "change": "Nothing."
+  },
+  {
     "skill": "humanizer",
     "repo": "blader/humanizer",
     "path": "skills/humanizer",

@@ -99,6 +99,7 @@ It does nothing while `skills/` or `upstream/` have uncommitted changes, when an
 | `build` | Starts the Build with the Tickets of the approved breakdown. On a Build that has started it changes nothing |
 | `next` | Does everything that is due, several things at the same time, ends, and prints where every Ticket stands and whom it waits for. Exits non-zero after an unexpected error |
 | `report-done <file>` | The Implementer's, run in its worktree: hands over the report in its report folder |
+| `deslop-done` | The deslop's, run in its worktree: hands over its commits |
 | `guard <role> [<ticket>] --in <folder>` | The hook's: reads a tool call on its input and refuses what the role must not do |
 
 `confirm-repo` and `prove` can be run again at any time before the Build. Once it has started they are refused.
@@ -123,6 +124,7 @@ A Ticket is `waiting` for its dependencies, `ready`, `running` or `merged`. Whil
 | Step | What happens |
 |---|---|
 | build | `next` makes the worktree `worktrees/<ticket>` on the branch `factory/<name>/<ticket>`, from the integration branch, and opens a tab with an Implementer in it. It builds and runs `report-done` |
+| deslop | `next` opens a tab named `<ticket> deslop` in the same worktree, with a fresh agent that removes AI slop from the Ticket's diff. It commits and runs `deslop-done`. See [Deslop](#deslop) |
 | checks | `next` merges the integration branch into the Ticket's branch, in its worktree, and runs install, typecheck and test there. What fails goes back to the Implementer, and the Ticket to build |
 | merge | `next` puts a merge commit on the integration branch, without checking it out, if that branch is still the commit the checks ran on. Otherwise the checks run again. Then it closes the tab. The worktree stays |
 
@@ -139,6 +141,17 @@ A Ticket is `waiting` for its dependencies, `ready`, `running` or `merged`. Whil
 - **A tab is closed** after the merge, only if the script opened it and every terminal in it was started by the script.
 - **`status` and `next` name a session** that is at a prompt, has failed, has ended, or finished its turn without a report. The first time, Claude Code asks in the tab whether to trust the clone. The script never answers it.
 
+## Deslop
+
+- **Deslop is a session of its own**, new each time, with `agents/deslop.md` and the pinned `deslop` skill (Sonnet, medium). Its first message names the Ticket's diff against the integration branch, the repo's commands and `deslop-done`. Its commits are its own: the script records the commit before it and the one after.
+- **`deslop-done` is refused** while something is not committed, when commits of the work are missing from the branch, and when no deslop is expected.
+- **Its tab is closed as soon as it is over**, by the rules that hold for the Implementer's.
+- **It fails** when its session ended, failed or finished its turn without `deslop-done`, or when `next` finds that it has run for more than 20 minutes. Its tab is closed first, and only then is the worktree put back to the commit before it, untracked files that are not ignored included. The Ticket goes on without it. While the tab cannot be closed, the Ticket waits. A session at a prompt is not a failure, however long it takes: `status` names it.
+- **Its commits are dropped** when the checks fail, or the integration branch conflicts, with them on top. The script goes back to the commit before deslop, merges the integration branch again and checks once more. If that passes, the commits stay dropped, no fix attempt is taken and deslop is not done again. If that fails too, the Implementer is sent this second failure, of its own work, and deslop runs again after its next report.
+- **Once the Implementer has committed on top of deslop's commits** they cannot be dropped, and a failure is the Implementer's. A fix of such a failure goes straight to the checks.
+- **A worktree with changes that are not committed** gets no deslop until the Implementer has dealt with them, as dropping deslop would remove them.
+- **`status` says what became of it**: kept, with its commits; changed nothing; or dropped, and why.
+
 ## Fix attempts
 
 - **A Ticket has three**, over checks and conflicts together. The count is in the state, so a new Orchestrator goes on with it. Only a failure that was sent takes one: a check that was cut short, or that ran again because the integration branch moved, takes none unless it fails.
@@ -153,14 +166,14 @@ The state names the process of the command that runs, and when it was started. *
 
 A process is out of reach when the one that started it had ended already, such as a server that a command starts through a script that exits. Finding processes uses PowerShell, and only when a check is ended.
 
-## The sessions of Implementers
+## The sessions in tabs
 
-An Implementer is a Claude session in a tab named after its Ticket, which takes no focus. `agents/implementer.md` gives its model, effort, tools and instructions. Its first message holds only pointers: the approved Spec, design and Ticket, the repo's commands, its report folder and the command to report with. It gets the plugin and the instructions of its repo, and nothing of your own setup:
+An Implementer is a Claude session in a tab named after its Ticket, which takes no focus. `agents/implementer.md` gives its model, effort, tools and instructions. Its first message holds only pointers: the approved Spec, design and Ticket, the repo's commands, its report folder and the command to report with. It gets the plugin and the instructions of its repo, and nothing of your own setup, and so does deslop:
 
 | | |
 |---|---|
 | Command line | `--setting-sources project`, `--strict-mcp-config`, `--plugin-dir`, `--permission-mode auto`, `--tools`, `--session-id`, `--add-dir` for the report folder |
-| Its settings, `sessions/<ticket>-implementer.json` | The guard. `GIT_ALLOW_PROTOCOL=none`, unless you allowed the repo git's network access. No memory, attribution, connectors, synced or bundled skills, or waiting at a usage limit. No instruction files of yours, of the folders above the worktree, or of the clones and `docs/`. Writes outside the worktree and the report folder are refused, `docs/` and the clones are read without asking, and `git push` is denied. No background tasks. `FACTORY_FOLDER`, `FACTORY_ROLE` and `FACTORY_TICKET` say which session it is |
+| Its settings, `sessions/<ticket>-<role>.json` | The guard. `GIT_ALLOW_PROTOCOL=none`, unless you allowed the repo git's network access. No memory, attribution, connectors, synced or bundled skills, or waiting at a usage limit. No instruction files of yours, of the folders above the worktree, or of the clones and `docs/`. Writes outside the worktree and the report folder are refused, `docs/` and the clones are read without asking, and `git push` is denied. No background tasks. `FACTORY_FOLDER`, `FACTORY_ROLE` and `FACTORY_TICKET` say which session it is |
 
 What the command line and the settings cannot do, unlike the factory: the session's environment is that of Herdr, so `ANTHROPIC_*` and `CLAUDE*` variables set there reach it, and it signs in as you do.
 
@@ -172,11 +185,13 @@ What the command line and the settings cannot do, unlike the factory: the sessio
 |---|---|
 | Every role | A push in any form (`git push`, `send-pack`, `subtree push`, an alias for it), any `gh`, naming `GIT_ALLOW_PROTOCOL` in a command, and changing the state file or its lock, by an edit or a shell command. Reading it is fine |
 | Every role but the Orchestrator | The decisions (`approve`, `confirm-repo`), `init`, `open`, `build` and `next`, worktree tools and `RemoteTrigger` |
+| Every role but `deslop` | `deslop-done` |
+| `deslop` | `report-done` |
 | `orchestrator` | `report-done`. Edits, writing commands and git commands that change something, in the clones, the worktrees, `sessions/` and `.claude/` of the Feature folder. `.claude/` holds its guard and your "ask" rules: it may read them, and you change them by hand |
 | `implementer`, `deslop` | Edits outside the worktree and the Ticket's report folder. Shell commands that write and name a place outside them, `git` or `cd` elsewhere, and naming the rest of the Feature folder in anything but a command that reads |
 | `reviewer` | Edits outside the report folder. Redirections and writing programs that go elsewhere, `--write` and `--fix`, code that writes, git commands other than those that read, and script commands other than `status`, `show` and `report-…` |
 
-The Orchestrator's decisions stay under the "ask" rule: the guard says nothing about them there. `deslop` and `reviewer` have rules but no session yet.
+The Orchestrator's decisions stay under the "ask" rule: the guard says nothing about them there. `reviewer` has rules but no session yet.
 
 - **It fails closed.** A call or a role it cannot read is refused (exit code 2), and the hook is set to `onFailure: "block"`, so a hook that cannot start, crashes or takes more than 30 seconds blocks the call. That needs Claude Code 2.1.295 or later. The settings name Node and the plugin by their full paths: if either moves, every call is refused until the path is right again.
 - **Text is not a command.** Quoted words, heredocs, here-strings, comments and git's messages may mention a push or hold a `>`. A file's content is never looked at.

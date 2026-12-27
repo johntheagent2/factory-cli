@@ -99,3 +99,29 @@ export function builder(folder: string, name: string, fake: Herdr) {
     },
   };
 }
+
+/** Plays the deslop of a Ticket. */
+export function deslopper(folder: string, name: string, fake: Herdr) {
+  const worktree = join(folder, 'worktrees', name);
+  const tryDone = () => factoryWith({ ...fake.env, HC_TERMINAL_ID: 't102' }, worktree, 'deslop-done');
+  return {
+    worktree,
+    commit(path: string, content: string) {
+      write(worktree, path, content);
+      commit(worktree, `Add ${path}`);
+    },
+    /** Runs "deslop-done" in the worktree, without failing on a refusal. */
+    tryDone,
+    async done() {
+      const { code, stderr } = await tryDone();
+      if (code !== 0) throw new Error(`deslop-done exited ${code}\n${stderr}`);
+    },
+  };
+}
+
+/** Has "next" open the deslop of each of these Tickets, which changes nothing and says that it is done. */
+export async function deslopped(folder: string, fake: Herdr, ...names: string[]) {
+  const { code, stderr } = await factoryWith(fake.env, folder, 'next');
+  if (code !== 0) throw new Error(`next exited ${code}\n${stderr}`);
+  for (const name of names) await deslopper(folder, name, fake).done();
+}

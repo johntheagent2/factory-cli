@@ -12,23 +12,28 @@ import {
   oneWorktreeAtATime,
   readState,
   updateState,
+  type AgentRole,
   type Commands,
   type Failure,
   type State,
   type Ticket,
 } from './state.ts';
 import * as workspace from './workspace.ts';
-import { implementerArgv, plugin, reportsOf, worktreeOf } from './sessions.ts';
+import { labelsOf, plugin, reportsOf, sessionArgv, tabName, worktreeOf } from './sessions.ts';
 import * as herdr from './herdr.ts';
 import {
   atOnce,
+  deslopMinutes,
+  deslopTabToClose,
   documentKinds,
   documents,
   due,
   fixAttempts,
+  forgetDeslop,
   mergingIn,
   placesTaken,
   settle,
+  skipKeys,
   standingOf,
   stepAfter,
   stepWhenFailed,
@@ -66,15 +71,29 @@ const ticketNamed = (state: State, name: string) => state.tickets.find((ticket) 
 /** Whether this process still has the Ticket marked for this job. */
 const marked = (ticket: Ticket, kind: Due['kind']) => ticket.job?.kind === kind && ticket.job.pid === process.pid;
 
+/** The role of the agent that a Ticket has at work at this Step. */
+const roleAt = (step: Ticket['step']): AgentRole => (step === 'deslop' ? 'deslop' : 'implementer');
+
+/** How an agent of a Ticket is spoken of. */
+const agentName: Record<AgentRole, string> = { implementer: 'its Implementer', deslop: 'its deslop' };
+
+const newSession = () => ({ id: randomUUID(), terminal: null, tab: null, closed: false });
+
 /** Marks what is due as this command's, before it is done. */
 function claim(state: State, { kind, ticket }: Due): void {
+  // A deslop is a new session each time. One whose opening was cut short is opened on.
+  const newDeslop = kind === 'open' && ticket.step === 'deslop' && ticket.job?.kind !== 'open';
   // The mark of checks whose command is gone keeps which command ran, until that is ended.
   ticket.job = { kind, pid: process.pid, ...(ticket.job?.command && { command: ticket.job.command }) };
   if (ticket.state === 'ready') {
     ticket.state = 'running';
     ticket.step = 'build';
-    ticket.sessions.implementer = { id: randomUUID(), terminal: null, tab: null, closed: false };
+    ticket.sessions.implementer = newSession();
     log(state, `${ticket.name}: opening a tab for its Implementer`);
+  }
+  if (newDeslop) {
+    ticket.sessions.deslop = newSession();
+    log(state, `${ticket.name}: opening a tab for its deslop`);
   }
   // Before it is sent, so that a report that answers it is taken, also when this command is ended.
   if (kind === 'send') ticket.step = stepWhenFailed;
@@ -93,10 +112,41 @@ async function tabShowing(terminal: string) {
   }
 }
 
+/**
+ * Records where a deslop starts from, before its session is there. A worktree with changes that are not committed gets
+ * none, as dropping it would remove them: the checks send them to the Implementer, after whose report it runs.
+ */
+async function beginDeslop(folder: string, name: string): Promise<boolean> {
+  const worktree = worktreeOf(folder, name);
+  const dirty = workspace.uncommitted(worktree);
+  const before = workspace.headCommit(worktree);
+  await updateState(folder, (now) => {
+    const ticket = ticketNamed(now, name);
+    if (dirty) {
+      Object.assign(ticket, { step: stepAfter('deslop'), job: null });
+      delete ticket.sessions.deslop;
+      return;
+    }
+    const startedAt = new Date().toISOString();
+    ticket.deslop = { before, after: null, startedAt, outcome: null, commits: [], reason: null, again: null };
+  });
+  return !dirty;
+}
+
+/** Forgets a session that could not be started, so that a later "next" starts over. */
+function withdraw(ticket: Ticket, role: AgentRole): void {
+  if (role === 'implementer') Object.assign(ticket, { state: 'ready', step: null, job: null, sessions: {} });
+  else {
+    delete ticket.sessions[role];
+    Object.assign(ticket, { deslop: null, job: null });
+  }
+}
+
 const openSession: Action = async (folder, name, skipped) => {
   const state = await readState(folder);
   const ticket = ticketNamed(state, name);
-  const session = ticket.sessions.implementer!;
+  const role = roleAt(ticket.step);
+  const session = ticket.sessions[role]!;
   let terminal = session.terminal;
   try {
     // A command that was ended may have started the session without recording it.
@@ -121,13 +171,12 @@ const openSession: Action = async (folder, name, skipped) => {
           workspace.integrationBranchOf(state.feature),
         ),
       );
-      const argv = implementerArgv(folder, state, ticket, session.id);
-      const labels = {
-        'herdr.space': space,
-        'factory.feature': state.feature,
-        'factory.ticket': name,
-        'factory.session': session.id,
-      };
+      if (role === 'deslop' && !(await beginDeslop(folder, name))) {
+        say(name, 'its worktree has changes that are not committed, so there is no deslop before they are dealt with');
+        return;
+      }
+      const argv = sessionArgv(folder, state, ticket, role, session.id);
+      const labels = labelsOf(state, ticket, role, session.id, space);
       terminal = herdr.startSession({ folder: worktree, parent, labels, argv });
     }
   } catch (error) {
@@ -135,7 +184,7 @@ const openSession: Action = async (folder, name, skipped) => {
     await updateState(folder, (now) => {
       const current = ticketNamed(now, name);
       if (!marked(current, 'open')) return;
-      Object.assign(current, { state: 'ready', step: null, job: null, sessions: {} });
+      withdraw(current, role);
       log(now, `${name}: no tab could be opened`);
     });
     say(name, `no tab could be opened. ${(error as Error).message}\n"next" tries again when it is run again.`);
@@ -143,22 +192,73 @@ const openSession: Action = async (folder, name, skipped) => {
   }
 
   await updateState(folder, (now) => {
-    ticketNamed(now, name).sessions.implementer!.terminal = terminal;
-    log(now, `${name}: its Implementer runs in terminal ${terminal}`);
+    ticketNamed(now, name).sessions[role]!.terminal = terminal;
+    log(now, `${name}: ${agentName[role]} runs in terminal ${terminal}`);
   });
   let tab: string | null = null;
   try {
     tab = (await tabShowing(terminal))?.id ?? null;
-    if (tab) herdr.renameTab(tab, name);
+    if (tab) herdr.renameTab(tab, tabName(name, role));
   } catch (error) {
     say(name, `its tab could not be named. ${(error as Error).message}`);
   }
   await updateState(folder, (now) => {
     const current = ticketNamed(now, name);
-    current.sessions.implementer!.tab = tab;
+    current.sessions[role]!.tab = tab;
     if (marked(current, 'open')) current.job = null;
   });
-  say(name, 'opened a tab for its Implementer');
+  say(name, `opened a tab for ${agentName[role]}`);
+};
+
+/** Why the session of a deslop is over without its command, or null while it may still get there. */
+function deslopFailure(terminal: string, startedAt: string): string | null {
+  const standing = herdr.standingOf(terminal);
+  // What it waits for at a prompt is the user's, however long it takes.
+  if (standing?.how === 'blocked') return null;
+  if (standing?.how === 'ended') return 'its session ended';
+  if (standing?.how === 'error') return `its session failed: ${standing.message}`;
+  if (standing?.how === 'done') return 'its session finished its turn without "deslop-done"';
+  const long = Date.now() - Date.parse(startedAt) > deslopMinutes * 60_000;
+  return long ? `it ran for more than ${deslopMinutes} minutes` : null;
+}
+
+/** Looks at a deslop that is at work, and drops it when its session is over. */
+const watch: Action = async (folder, name, skipped) => {
+  skipped.add(skipKeys.watch({ name }));
+  const ticket = ticketNamed(await readState(folder), name);
+  let reason: string | null = null;
+  try {
+    if (ticket.deslop?.outcome === null) reason = deslopFailure(ticket.sessions.deslop!.terminal!, ticket.deslop.startedAt);
+  } catch (error) {
+    say(name, `Herdr could not be asked how its deslop is. ${(error as Error).message}`);
+  }
+  const dropped = await updateState(folder, (now) => {
+    const current = ticketNamed(now, name);
+    if (!marked(current, 'watch')) return false;
+    current.job = null;
+    if (!reason || current.step !== 'deslop' || current.deslop?.outcome !== null) return false;
+    Object.assign(current.deslop, { outcome: 'dropped', reason, again: false });
+    log(now, `${name}: deslop is dropped, as ${reason}`);
+    return true;
+  });
+  if (dropped) say(name, `deslop is dropped, as ${reason}`);
+};
+
+/** Puts the worktree of a deslop that failed back, once its tab is closed, and goes on without it. */
+const putBack: Action = async (folder, name) => {
+  await updateState(folder, (now) => {
+    const ticket = ticketNamed(now, name);
+    if (!marked(ticket, 'putback')) return;
+    ticket.job = null;
+    const { deslop } = ticket;
+    if (ticket.step !== 'deslop' || deslop?.outcome !== 'dropped') return;
+    forgetDeslop(worktreeOf(folder, name), workspace.ticketBranchOf(now.feature, name), ticket);
+    // What became of it is kept, so that it is not done again.
+    ticket.deslop = deslop;
+    ticket.step = stepAfter('deslop');
+    log(now, `${name}: its worktree is back at ${deslop.before}`);
+  });
+  say(name, 'its worktree is as it was before deslop');
 };
 
 /** Merges the integration branch into the Ticket's and runs the repo's commands there, without the lock. */
@@ -196,6 +296,54 @@ async function checkWorktree(folder: string, state: State, ticket: Ticket) {
   return { failure: { kind: 'command' as const, reason, output: failure.output }, base, head };
 }
 
+/**
+ * Takes deslop's commits off the branch while checks without them are under way. Also for checks that were cut short,
+ * or did so before them: it does nothing when they are off already.
+ */
+function takeOffDeslop(folder: string, state: State, name: string): void {
+  const { deslop } = ticketNamed(state, name);
+  if (deslop?.outcome !== 'dropped' || deslop.again !== null) return;
+  const worktree = worktreeOf(folder, name);
+  if (workspace.holds(worktree, deslop.after!)) {
+    workspace.restore(worktree, workspace.ticketBranchOf(state.feature, name), deslop.before);
+  }
+}
+
+/**
+ * Whether a failure may come from deslop: what it committed is in the branch, and can still be dropped without losing
+ * what the Implementer committed after it.
+ */
+function mayBeDeslops(folder: string, state: State, ticket: Ticket, failure: Failure): boolean {
+  const { deslop } = ticket;
+  if (deslop?.outcome !== 'kept' || (failure.kind !== 'command' && failure.kind !== 'conflict')) return false;
+  const integration = workspace.integrationBranchOf(state.feature);
+  return workspace.nothingOnTopOf(worktreeOf(folder, ticket.name), deslop.after!, integration);
+}
+
+/** Records that the checks go on without deslop's commits, before they are taken off. */
+const dropDeslop = (folder: string, name: string, failure: Failure) =>
+  updateState(folder, (now) => {
+    const ticket = ticketNamed(now, name);
+    if (!marked(ticket, 'checks') || ticket.state !== 'running' || ticket.step !== 'checks') return false;
+    Object.assign(ticket.deslop!, { outcome: 'dropped', reason: `${failure.reason} with its changes`, again: null });
+    log(now, `${name}: ${ticket.deslop!.reason}, so the checks run without them`);
+    return true;
+  });
+
+/** Checks the Ticket's work, and once more without deslop's commits when it fails with them. */
+async function checkWithAndWithoutDeslop(folder: string, name: string) {
+  let state = await readState(folder);
+  takeOffDeslop(folder, state, name);
+  const result = await checkWorktree(folder, state, ticketNamed(state, name));
+  const { failure } = result;
+  if (!failure || !mayBeDeslops(folder, state, ticketNamed(state, name), failure)) return result;
+  if (!(await dropDeslop(folder, name, failure))) return result;
+  say(name, `${failure.reason} with deslop's changes, so the checks run without them`);
+  state = await readState(folder);
+  takeOffDeslop(folder, state, name);
+  return checkWorktree(folder, state, ticketNamed(state, name));
+}
+
 const check: Action = async (folder, name) => {
   const state = await readState(folder);
   // What is left of checks that were cut short, which would work in the same worktree.
@@ -204,7 +352,7 @@ const check: Action = async (folder, name) => {
     say(name, 'ending what is left of the checks that were cut short');
     endCommands(left);
   }
-  const { failure, base, head } = await checkWorktree(folder, state, ticketNamed(state, name));
+  const { failure, base, head } = await checkWithAndWithoutDeslop(folder, name);
   const outcome = await updateState(folder, (now) => {
     const ticket = ticketNamed(now, name);
     if (!marked(ticket, 'checks')) return null;
@@ -212,6 +360,8 @@ const check: Action = async (folder, name) => {
     // A result for a Ticket that has moved since, or for commits that are not there any more, moves nothing on.
     if (ticket.state !== 'running' || ticket.step !== 'checks') return null;
     if (head && workspace.headCommit(worktreeOf(folder, name)) !== head) return null;
+    // A deslop that was dropped for a failure runs again if the work fails without it too.
+    if (ticket.deslop?.outcome === 'dropped' && ticket.deslop.again === null) ticket.deslop.again = failure !== null;
     if (failure) {
       ticket.failure = failure;
       log(now, `${name}: ${failure.reason}`);
@@ -327,36 +477,52 @@ const merge: Action = async (folder, name) => {
   say(name, done ? 'merged' : `${integration} moved since its checks, which run again`);
 };
 
-/** Closes the tab of a merged Ticket, if it holds no terminal that the script did not start. */
+/**
+ * Closes the tabs of a merged Ticket, and before that the tab of a deslop that is over, unless one holds a terminal that
+ * the script did not start.
+ */
 const closeSession: Action = async (folder, name, skipped) => {
   const state = await readState(folder);
-  const session = ticketNamed(state, name).sessions.implementer!;
+  const ticket = ticketNamed(state, name);
+  const merged = ticket.state === 'merged';
+  const roles = merged ? (Object.keys(ticket.sessions) as AgentRole[]) : deslopTabToClose(ticket) ? (['deslop'] as const) : [];
   const started = new Set(state.tickets.flatMap((ticket) => Object.values(ticket.sessions).map((each) => each.terminal)));
-  let closed = false;
-  try {
-    const tab = herdr.tabOf({ id: session.tab, terminal: session.terminal! });
-    const ours = !tab || tab.terminals.every((each) => started.has(each.terminal));
-    if (tab && ours) herdr.closeTab(tab.id);
-    closed = ours;
-    say(name, `its tab is ${ours ? 'closed' : 'left open, as it holds a terminal that the script did not start'}`);
-  } catch (error) {
-    say(name, `its tab could not be closed. ${(error as Error).message}`);
+  const closed: AgentRole[] = [];
+  for (const role of roles) {
+    const session = ticket.sessions[role]!;
+    if (!session.terminal || session.closed) continue;
+    const its = role === 'implementer' ? 'its tab' : `its ${role} tab`;
+    let ours = false;
+    try {
+      const tab = herdr.tabOf({ id: session.tab, terminal: session.terminal });
+      ours = !tab || tab.terminals.every((each) => started.has(each.terminal));
+      if (tab && ours) herdr.closeTab(tab.id);
+      say(name, `${its} is ${ours ? 'closed' : 'left open, as it holds a terminal that the script did not start'}`);
+    } catch (error) {
+      ours = false;
+      say(name, `${its} could not be closed. ${(error as Error).message}`);
+    }
+    if (ours) closed.push(role);
+    // A Ticket that is not merged goes on, and one whose deslop failed waits for the tab.
+    else skipped.add(merged ? name : skipKeys.close(ticket));
   }
-  if (!closed) skipped.add(name);
   await updateState(folder, (now) => {
     const current = ticketNamed(now, name);
     current.job = null;
-    if (!closed) return;
-    current.sessions.implementer!.closed = true;
-    log(now, `${name}: its tab is closed`);
+    for (const role of closed) {
+      current.sessions[role]!.closed = true;
+      log(now, `${name}: the tab of ${agentName[role]} is closed`);
+    }
   });
 };
 
-const actions: Record<Due['kind'], Action> = { open: openSession, checks: check, send, merge, close: closeSession };
+const actions: Record<Due['kind'], Action> = { open: openSession, watch, putback: putBack, checks: check, send, merge, close: closeSession };
 
 /** What an action could not do when it failed in a way that nobody foresaw. */
 const couldNot: Record<Due['kind'], string> = {
   open: 'its session could not be started',
+  watch: 'its deslop could not be looked at',
+  putback: 'its worktree could not be put back to before deslop',
   checks: 'the checks could not be run',
   send: 'its failure could not be sent',
   merge: 'could not be merged',
@@ -430,6 +596,8 @@ export async function next(given: string[]): Promise<number> {
 /** What the command that has a Ticket in hand does with it. */
 const doing: Record<Due['kind'], string> = {
   open: 'is starting its session',
+  watch: 'is looking at its deslop',
+  putback: 'is putting its worktree back',
   checks: 'runs its checks',
   send: 'is sending its failure to its Implementer',
   merge: 'is merging it',
@@ -462,14 +630,31 @@ function waitsFor(state: State, ticket: Ticket, frozen: boolean): string | null 
   if (ticket.step === 'build') {
     return ticket.sentBack ? `the Implementer's report, as it was sent back: ${ticket.sentBack}` : "the Implementer's report";
   }
+  if (ticket.step === 'deslop') return deslopWaitsFor(ticket, busy);
   if (ticket.step === 'checks') return busy ? 'the checks, which are running' : '"next", to run the checks';
   if (frozen) return approvals;
   const before = mergingIn(state.tickets, ticket.repo, isAlive);
   return before && before !== ticket ? `its turn to merge in ${ticket.repo}, after ${before.name}` : 'the merge';
 }
 
+function deslopWaitsFor(ticket: Ticket, busy: Due['kind'] | null): string {
+  const { deslop, sessions } = ticket;
+  if (!deslop) return busy ? 'its deslop to be started' : '"next", to start its deslop';
+  if (deslop.outcome === null) return 'the end of its deslop';
+  return sessions.deslop?.closed ? '"next", to put its worktree back' : 'its deslop tab to be closed';
+}
+
+/** What became of the deslop of a Ticket, as far as that is settled. */
+function deslopLines({ deslop }: Ticket): string[] {
+  if (deslop?.outcome === 'kept') return ['deslop: kept', ...deslop.commits.map((commit) => `  ${commit}`)];
+  if (deslop?.outcome === 'unchanged') return ['deslop: changed nothing'];
+  if (deslop?.outcome !== 'dropped') return [];
+  const again = deslop.again ? ". The checks fail without it too, and it runs again after the next report" : '';
+  return [`deslop: dropped, as ${deslop.reason}${again}`];
+}
+
 /** What may need somebody about a session that has not reported. One that is `owed` a turn may still be at "done". */
-function sessionProblem(terminal: string, owed: boolean): string | null {
+function sessionProblem(terminal: string, owed: boolean, without = 'a report'): string | null {
   let standing;
   try {
     standing = herdr.standingOf(terminal);
@@ -485,8 +670,8 @@ function sessionProblem(terminal: string, owed: boolean): string | null {
   }
   if (how === 'error') return `failed: ${message}`;
   if (how === 'done' && owed) return null;
-  if (how === 'done') return 'finished its turn without a report. Read in its tab what it needs';
-  return 'has ended without a report';
+  if (how === 'done') return `finished its turn without ${without}. Read in its tab what it needs`;
+  return `has ended without ${without}`;
 }
 
 /** Where every Ticket stands, as "status" and "next" print it. */
@@ -497,8 +682,9 @@ export function ticketReport(folder: string, state: State): string {
   for (const ticket of state.tickets) {
     report.push(`  ${ticket.name}: ${ticket.state}${ticket.step ? `, step ${ticket.step}` : ''}`);
     const session = ticket.sessions.implementer;
-    if (session?.terminal && !session.closed) {
-      report.push(`    tab: "${ticket.name}" (terminal ${session.terminal})`);
+    for (const role of Object.keys(ticket.sessions) as AgentRole[]) {
+      const { terminal, closed } = ticket.sessions[role]!;
+      if (terminal && !closed) report.push(`    tab: "${tabName(ticket.name, role)}" (terminal ${terminal})`);
     }
     if (ticket.state === 'running' && ticket.attempts > 0) {
       report.push(`    fix attempts: ${ticket.attempts} of ${fixAttempts}`);
@@ -510,6 +696,12 @@ export function ticketReport(folder: string, state: State): string {
       const problem = sessionProblem(session.terminal, justSent.has(ticket.name) || toSend(ticket));
       if (problem) report.push(`    session: ${problem}`);
     }
+    const deslop = ticket.sessions.deslop;
+    if (ticket.state === 'running' && ticket.step === 'deslop' && ticket.deslop?.outcome === null && deslop?.terminal) {
+      const problem = sessionProblem(deslop.terminal, false, '"deslop-done"');
+      if (problem) report.push(`    session: ${problem}`);
+    }
+    report.push(...deslopLines(ticket).map((line) => `    ${line}`));
     if (ticket.report) report.push(`    choices made alone:\n${indented(ticket.report.choices, '      ')}`);
   }
   return report.join('\n');

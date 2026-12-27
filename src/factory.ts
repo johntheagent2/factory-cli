@@ -44,6 +44,7 @@ const commands: Record<string, Command> = {
   build: { usage: 'build', options: {}, run: async (args) => (await script()).build(args) },
   next: { usage: 'next', options: {}, run: async (args) => (await import('./next.ts')).next(args) },
   'report-done': { usage: 'report-done <file>', options: {}, run: async (args) => (await script()).reportDone(args) },
+  'deslop-done': { usage: 'deslop-done', options: {}, run: async (args) => (await script()).deslopDone(args) },
   show: { usage: 'show <spec|design|breakdown>', options: {}, run: async (args) => (await script()).show(args) },
   approve: { usage: 'approve <spec|design|breakdown> <fingerprint>', options: {}, decision: true, run: async (args) => (await script()).approve(args) },
   guard: {

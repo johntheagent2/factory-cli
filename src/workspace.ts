@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
-import { basename, resolve } from 'node:path';
+import { existsSync, rmSync, statSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 import { Refusal } from './refusal.ts';
 
 /** Git is never to stop and ask, as nobody would see the question. */
@@ -206,6 +206,36 @@ export const uncommitted = (worktree: string) => git(worktree, 'status', '--porc
 /** How many commits the branch checked out there has that `from` lacks, those of merges from it not counted. */
 export const commitsBeyond = (worktree: string, from: string) =>
   Number(git(worktree, 'rev-list', '--count', '--no-merges', `${from}..HEAD`));
+
+/** The commits that `to` has and `from` lacks, the oldest first, each as its short name and subject. */
+export const commitsBetween = (worktree: string, from: string, to: string) =>
+  git(worktree, 'log', '--reverse', '--format=%h %s', `${from}..${to}`).split('\n').filter(Boolean);
+
+/**
+ * Whether what was committed on top of `commit` is merges and what `integration` holds only, so that going back to
+ * before `commit` loses no other work.
+ */
+export const nothingOnTopOf = (worktree: string, commit: string, integration: string) =>
+  isAncestor(worktree, commit, 'HEAD') &&
+  git(worktree, 'rev-list', '--count', '--no-merges', 'HEAD', `^${commit}`, `^${integration}`) === '0';
+
+/** Whether what is checked out holds the commit. */
+export const holds = (worktree: string, commit: string) => isAncestor(worktree, commit, 'HEAD');
+
+/**
+ * Puts the worktree back on its branch at the commit, with no changes and no untracked files but those that are ignored.
+ * Only for a worktree that no session is at work in, as the locks that a git killed with one leaves behind are removed.
+ */
+export function restore(worktree: string, branch: string, commit: string): void {
+  const gitDir = git(worktree, 'rev-parse', '--absolute-git-dir');
+  const common = resolve(worktree, git(worktree, 'rev-parse', '--git-common-dir'));
+  const locks = [join(gitDir, 'index.lock'), join(gitDir, 'HEAD.lock'), join(common, 'refs/heads', `${branch}.lock`)];
+  for (const lock of locks) rmSync(lock, { force: true });
+  lineOrNull(worktree, 'rebase', '--quit');
+  git(worktree, 'checkout', '--force', branch);
+  git(worktree, 'reset', '--hard', commit);
+  git(worktree, 'clean', '-ffd');
+}
 
 const merging = (worktree: string) => lineOrNull(worktree, 'rev-parse', '--verify', '--quiet', 'MERGE_HEAD') !== null;
 

@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
-import { builder, built } from './builds.ts';
+import { builder, built, deslopped } from './builds.ts';
 import { factoryWith, startFactoryWith, stateOf, type Herdr } from './support.ts';
 
 /** A Build whose Ticket has reported, so that "next" checks, merges and closes. */
@@ -10,6 +10,7 @@ async function reported() {
   const implementer = builder(setup.folder, '01-say-hello', setup.fake);
   implementer.commit('hello.txt', 'hello\n');
   await implementer.report();
+  await deslopped(setup.folder, setup.fake, '01-say-hello');
   return { ...setup, tab: setup.fake.tabs()[1]!.id };
 }
 
@@ -24,7 +25,7 @@ describe('the tab of a merged Ticket', () => {
 
     expect(output).toContain('left open');
     expect(fake.tabs().map((each) => each.id)).toContain(tab);
-    expect(closes(fake.calls())).toEqual([]);
+    expect(closes(fake.calls()).filter((call) => call.at(-1)!.includes(`"${tab}"`))).toEqual([]);
   });
 
   it('is closed by a later next when Herdr could not close it', async () => {

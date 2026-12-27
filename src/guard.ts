@@ -405,11 +405,17 @@ function scriptCommand({ words, name }: Simple, { names }: Commands): string | n
 
 function scriptDenial({ role, commands }: Session, command: string): Denial | null {
   if (role === 'orchestrator') {
-    return command === 'report-done'
-      ? deny('Do not run "report-done". It is the Implementer\'s report.', 'Wait for it, then run "next".')
+    if (command === 'report-done') return deny('Do not run "report-done". It is the Implementer\'s report.', 'Wait for it, then run "next".');
+    return command === 'deslop-done'
+      ? deny('Do not run "deslop-done". It is the command of a Ticket\'s deslop.', 'Wait for it, then run "next".')
       : null;
   }
-  const own = role === 'reviewer' ? 'Report with your report command, and "status" shows the Build.' : 'Report with "report-done", and "status" shows the Build.';
+  const report = { implementer: '"report-done"', deslop: '"deslop-done"', reviewer: 'your report command' }[role];
+  const own = `Report with ${report}, and "status" shows the Build.`;
+  if (command === 'report-done' && role === 'deslop') return deny('Do not run "report-done". It is the Implementer\'s report.', own);
+  if (command === 'deslop-done' && role !== 'deslop') {
+    return deny('Do not run "deslop-done". It is the command of a Ticket\'s deslop, which the script starts.', own);
+  }
   if (commands.decisions.includes(command)) {
     return deny(
       `Do not run "${command}". It is a decision of the user, which only their own session may ask them about.`,

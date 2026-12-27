@@ -61,6 +61,30 @@ export interface Session {
   closed: boolean;
 }
 
+/** The agents that run in a tab of their own for a Ticket. */
+export type AgentRole = 'implementer' | 'deslop';
+
+/** The deslop of a Ticket's work, from the moment its session is started. */
+export interface Deslop {
+  /** The commit of the Ticket's branch before it, which dropping its work goes back to. */
+  before: string;
+  /** The commit it reported done at, or null. */
+  after: string | null;
+  /** When its session was started. */
+  startedAt: string;
+  /** Null while it is at work. */
+  outcome: 'kept' | 'unchanged' | 'dropped' | null;
+  /** The commits it made, a line for each, when they were reported. */
+  commits: string[];
+  /** Why it was dropped. */
+  reason: string | null;
+  /**
+   * For a dropped one: whether it runs again after the next report, as the checks failed without it too. Null until
+   * checks without it have said so.
+   */
+  again: boolean | null;
+}
+
 /** The process of a command of a repo that is running, and the times between which it was started. */
 export interface Running {
   pid: number;
@@ -71,7 +95,7 @@ export interface Running {
 
 /** A command of the script doing something for a Ticket that another must not do at the same time. */
 export interface Job {
-  kind: 'open' | 'checks' | 'send' | 'merge' | 'close';
+  kind: 'open' | 'watch' | 'putback' | 'checks' | 'send' | 'merge' | 'close';
   pid: number;
   /** While the checks run: the command of the repo that runs now. It outlives the script when that is ended. */
   command?: Running;
@@ -98,7 +122,9 @@ export interface Ticket {
   /** Set while the Ticket is running, paused or stopped. */
   step: Step | null;
   job: Job | null;
-  sessions: { implementer?: Session };
+  sessions: Partial<Record<AgentRole, Session>>;
+  /** Null until its session is started, and again when it is to run again. */
+  deslop: Deslop | null;
   /** What the Implementer handed over. */
   report: { path: string; choices: string; at: string } | null;
   /** What failed, until it is sent to the Implementer. It stays when it is not to be sent. */
