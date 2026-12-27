@@ -669,7 +669,9 @@ function sessionProblem(terminal: string, owed: boolean, without = 'a report'): 
       : `is at a prompt (${message || 'unknown'}), and waits for you in its tab`;
   }
   if (how === 'error') return `failed: ${message}`;
-  if (how === 'done' && owed) return null;
+  // One that was just sent a failure has not taken it up yet.
+  if ((how === 'done' || how === 'idle') && owed) return null;
+  if (how === 'idle') return 'was interrupted or has only just started, and goes on when somebody writes in its tab';
   if (how === 'done') return `finished its turn without ${without}. Read in its tab what it needs`;
   return `has ended without ${without}`;
 }

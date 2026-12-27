@@ -47,6 +47,11 @@ const commands: Record<string, Command> = {
   'deslop-done': { usage: 'deslop-done', options: {}, run: async (args) => (await script()).deslopDone(args) },
   show: { usage: 'show <spec|design|breakdown>', options: {}, run: async (args) => (await script()).show(args) },
   approve: { usage: 'approve <spec|design|breakdown> <fingerprint>', options: {}, decision: true, run: async (args) => (await script()).approve(args) },
+  'turn-ended': {
+    usage: 'turn-ended <implementer|deslop> <ticket> --in <folder>',
+    options: { in: { type: 'string' } },
+    run: async (args, flags) => (await import('./turns.ts')).turnEnded(args, flags),
+  },
   guard: {
     usage: 'guard <orchestrator|implementer|deslop|reviewer> [<ticket>] --in <folder>',
     options: { in: { type: 'string' } },

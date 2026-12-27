@@ -24,6 +24,15 @@ export function guardSettings(folder: string, role: string, ticket?: string) {
   return { disableAllHooks: false, hooks: { PreToolUse: [{ hooks: [hook] }] } };
 }
 
+/**
+ * The hook that tells the Orchestrator that a session's turn has ended. Written as the guard's, but nothing blocks when it
+ * fails: a session must always be able to stop.
+ */
+function stopHook(folder: string, role: AgentRole, ticket: string) {
+  const args = [join(plugin, 'src/factory.ts'), 'turn-ended', role, ticket, '--in', folder];
+  return { hooks: [{ type: 'command', command: process.execPath, args, timeout: 15 }] };
+}
+
 /** With forward slashes, and none at the end. */
 const forward = (path: string) => path.replaceAll('\\', '/').replace(/\/$/, '');
 
@@ -53,8 +62,10 @@ const rule = (tool: 'Read' | 'Edit', folder: string) =>
 function settingsOf(folder: string, state: State, ticket: Ticket, role: AgentRole) {
   const readOnly = [join(folder, 'docs'), ...state.repos.map((repo) => join(folder, repo.name))];
   const gitNetwork = state.repos.find((repo) => repo.name === ticket.repo)!.gitNetwork;
+  const { disableAllHooks, hooks } = guardSettings(folder, role, ticket.name);
   return {
-    ...guardSettings(folder, role, ticket.name),
+    disableAllHooks,
+    hooks: { ...hooks, Stop: [stopHook(folder, role, ticket.name)] },
     autoMemoryEnabled: false,
     attribution: false,
     disableClaudeAiConnectors: true,

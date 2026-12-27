@@ -404,6 +404,9 @@ function scriptCommand({ words, name }: Simple, { names }: Commands): string | n
 }
 
 function scriptDenial({ role, commands }: Session, command: string): Denial | null {
+  if (command === 'turn-ended') {
+    return deny('Do not run "turn-ended". It is what the hook of a session runs when its turn ends.', 'Run "status" to see the Build.');
+  }
   if (role === 'orchestrator') {
     if (command === 'report-done') return deny('Do not run "report-done". It is the Implementer\'s report.', 'Wait for it, then run "next".');
     return command === 'deslop-done'

@@ -95,8 +95,8 @@ export function terminalLabelled(key: string, value: string): string | undefined
 
 /** How a session stands, as far as it may need somebody. */
 export interface Standing {
-  /** At a prompt, after a failed turn, after a finished turn, or with its program ended. */
-  how: 'blocked' | 'error' | 'done' | 'ended';
+  /** At a prompt, after a failed turn, after a finished turn, interrupted or just started, or with its program ended. */
+  how: 'blocked' | 'error' | 'done' | 'idle' | 'ended';
   message: string;
 }
 
@@ -110,7 +110,7 @@ export function standingOf(terminal: string): Standing | undefined {
   }
   if (seen.state === 'finished') return { how: 'ended', message: '' };
   const { state, msg = '' } = seen.status ?? { state: '' };
-  if (state === 'blocked' || state === 'error' || state === 'done') return { how: state, message: msg };
+  if (state === 'blocked' || state === 'error' || state === 'done' || state === 'idle') return { how: state, message: msg };
 }
 
 export const send = (terminal: string, text: string) => void run('hc', 'send', terminal, text);

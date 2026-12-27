@@ -100,6 +100,7 @@ It does nothing while `skills/` or `upstream/` have uncommitted changes, when an
 | `next` | Does everything that is due, several things at the same time, ends, and prints where every Ticket stands and whom it waits for. Exits non-zero after an unexpected error |
 | `report-done <file>` | The Implementer's, run in its worktree: hands over the report in its report folder |
 | `deslop-done` | The deslop's, run in its worktree: hands over its commits |
+| `turn-ended <role> <ticket> --in <folder>` | The `Stop` hook's of a session in a tab: tells the Orchestrator that its turn ended without handing over |
 | `guard <role> [<ticket>] --in <folder>` | The hook's: reads a tool call on its input and refuses what the role must not do |
 
 `confirm-repo` and `prove` can be run again at any time before the Build. Once it has started they are refused.
@@ -139,7 +140,8 @@ A Ticket is `waiting` for its dependencies, `ready`, `running` or `merged`. Whil
 - **`report-done` refuses** work that is not committed, a branch without a commit of its own, a file outside the report folder `reports/<ticket>/`, and a report without the section `## Choices made alone`, which may say "None". After a report the script sends the Orchestrator one line. The report counts also when that fails.
 - **The Orchestrator** is the Herdr terminal that last ran `build` or `next`. Tabs open in its space.
 - **A tab is closed** after the merge, only if the script opened it and every terminal in it was started by the script.
-- **`status` and `next` name a session** that is at a prompt, has failed, has ended, or finished its turn without a report. The first time, Claude Code asks in the tab whether to trust the clone. The script never answers it.
+- **`status` and `next` name a session** that is at a prompt, has failed, has ended, or finished its turn without a report. The first time, Claude Code asks in the tab whether to trust the clone. The script never answers it. A session that is to report and is idle was interrupted or has only just started, and goes on when somebody writes in its tab. That alone drops no deslop: the 20 minutes do.
+- **A turn that ends is told to the Orchestrator.** Herdr does not tell it, so each session in a tab has a `Stop` hook. While the Ticket waits for that session, it sends one line with the Ticket and `Run "next"`, for an Implementer also that you may be needed in its tab. It never keeps the session from stopping, also when Herdr or the state cannot be reached. Interrupting a session runs no `Stop` hook.
 
 ## Deslop
 
@@ -173,7 +175,7 @@ An Implementer is a Claude session in a tab named after its Ticket, which takes 
 | | |
 |---|---|
 | Command line | `--setting-sources project`, `--strict-mcp-config`, `--plugin-dir`, `--permission-mode auto`, `--tools`, `--session-id`, `--add-dir` for the report folder |
-| Its settings, `sessions/<ticket>-<role>.json` | The guard. `GIT_ALLOW_PROTOCOL=none`, unless you allowed the repo git's network access. No memory, attribution, connectors, synced or bundled skills, or waiting at a usage limit. No instruction files of yours, of the folders above the worktree, or of the clones and `docs/`. Writes outside the worktree and the report folder are refused, `docs/` and the clones are read without asking, and `git push` is denied. No background tasks. `FACTORY_FOLDER`, `FACTORY_ROLE` and `FACTORY_TICKET` say which session it is |
+| Its settings, `sessions/<ticket>-<role>.json` | The guard, and the `Stop` hook. `GIT_ALLOW_PROTOCOL=none`, unless you allowed the repo git's network access. No memory, attribution, connectors, synced or bundled skills, or waiting at a usage limit. No instruction files of yours, of the folders above the worktree, or of the clones and `docs/`. Writes outside the worktree and the report folder are refused, `docs/` and the clones are read without asking, and `git push` is denied. No background tasks. `FACTORY_FOLDER`, `FACTORY_ROLE` and `FACTORY_TICKET` say which session it is |
 
 What the command line and the settings cannot do, unlike the factory: the session's environment is that of Herdr, so `ANTHROPIC_*` and `CLAUDE*` variables set there reach it, and it signs in as you do.
 
@@ -183,7 +185,7 @@ What the command line and the settings cannot do, unlike the factory: the sessio
 
 | Role | Refused |
 |---|---|
-| Every role | A push in any form (`git push`, `send-pack`, `subtree push`, an alias for it), any `gh`, naming `GIT_ALLOW_PROTOCOL` in a command, and changing the state file or its lock, by an edit or a shell command. Reading it is fine |
+| Every role | `turn-ended`, a push in any form (`git push`, `send-pack`, `subtree push`, an alias for it), any `gh`, naming `GIT_ALLOW_PROTOCOL` in a command, and changing the state file or its lock, by an edit or a shell command. Reading it is fine |
 | Every role but the Orchestrator | The decisions (`approve`, `confirm-repo`), `init`, `open`, `build` and `next`, worktree tools and `RemoteTrigger` |
 | Every role but `deslop` | `deslop-done` |
 | `deslop` | `report-done` |
