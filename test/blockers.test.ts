@@ -585,3 +585,15 @@ describe('the hook', () => {
     expect((await call('Read')).code).toBe(0);
   });
 });
+
+describe('a story, however its number is written', () => {
+  it('is the same name for a Ticket and for a Blocker', async () => {
+    const { folder, fake, run } = await build({ '01-a': {}, '02-b': { Uses: 'story 02' }, '03-c': { Provides: 'Story  2' }, '04-d': { Uses: 'Story 1' } });
+    await run('next');
+
+    await builder(folder, '01-a', fake).raise({ inQuestion: ['story 002'] });
+
+    expect(statesOf(folder)).toMatchObject({ '02-b': 'stopped', '03-c': 'stopped', '04-d': expect.not.stringMatching(/stopped|held/) });
+    expect(stateOf(folder).blockers[0].inQuestion).toEqual(['Story 2']);
+  });
+});

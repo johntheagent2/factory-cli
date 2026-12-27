@@ -641,7 +641,9 @@ const check: Action = async (folder, name) => {
     return;
   }
   const { failure, base, head } = await checkWithAndWithoutDeslop(folder, name);
-  const diff = failure ? '' : workspace.diffIdBetween(join(folder, ticketNamed(state, name).repo), base, head!);
+  const { repo, takesIn } = ticketNamed(state, name);
+  const clonePath = join(folder, repo);
+  const diff = failure ? '' : workspace.diffIdBetween(clonePath, workspace.diffStart(clonePath, takesIn, base, head!), head!);
   const outcome = await updateState(folder, (now) => {
     const ticket = ticketNamed(now, name);
     if (!marked(ticket, 'checks')) return null;

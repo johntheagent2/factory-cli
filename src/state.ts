@@ -226,6 +226,11 @@ export interface Ticket {
    * the one in "docs/issues/".
    */
   fix?: string;
+  /**
+   * Set on a fix Ticket that takes the main branch in: the commit of it that it merges. Once its branch holds it, its
+   * diff is against that commit, so that what others did there is not taken for the Ticket's.
+   */
+  takesIn?: string;
 }
 
 /** The review of the whole diff of a repo that changed, and what the user said of that diff. */
@@ -334,6 +339,14 @@ export interface State {
 }
 
 export const log = (state: State, text: string) => void state.log.push({ at: new Date().toISOString(), text });
+
+/** The Ticket of this name, which is refused with the names there are when the Build has none. */
+export function ticketOf({ tickets }: Pick<State, 'tickets'>, name: string): Ticket {
+  const ticket = tickets.find((each) => each.name === name);
+  if (ticket) return ticket;
+  const names = tickets.map((each) => each.name).join(', ');
+  throw new Refusal(`The Build has no Ticket "${name}". ${names ? `The Tickets are: ${names}.` : 'It has none.'}`);
+}
 
 /** The Feature folder that this folder is in. */
 export function findFeatureFolder(from: string): string {

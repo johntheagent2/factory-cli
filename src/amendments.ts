@@ -9,7 +9,7 @@ import { affectedTickets, applyBlockers, concerns, isAffected, nameKey, reachFur
 import { endCommands } from './checks.ts';
 import { blockerNumbered, renew, unstarted } from './commands.ts';
 import * as herdr from './herdr.ts';
-import { approvedFiles, documentKinds, documents, filesOf, fingerprintOf, isText, settle, type File } from './lifecycle.ts';
+import { approvedFiles, commitNotes, documentKinds, documents, filesOf, fingerprintOf, isText, settle, type File } from './lifecycle.ts';
 import { haltStopped, listed } from './next.ts';
 import { worktreeOf } from './places.ts';
 import { startedTerminals, terminalOf } from './reopen.ts';
@@ -19,6 +19,7 @@ import {
   isAlive,
   log,
   oneWorktreeAtATime,
+  ticketOf,
   updateState,
   type Blocker,
   type DocumentKind,
@@ -119,6 +120,54 @@ function overtaken(folder: string, state: State, blocker: Blocker, draft: Files)
   ];
 }
 
+/**
+ * The Tickets of the Build whose files are gone, and those changed ones that may not be: a Ticket stays, and `fixed` says
+ * which of them stay as they are.
+ */
+function keptProblems(
+  state: State,
+  read: { name: string }[],
+  changed: string[],
+  fixed: (ticket: Ticket) => boolean,
+  refusal: { fixed: (ticket: Ticket, how: 'changes' | 'removes or renames') => string; gone: (ticket: Ticket) => string },
+): string[] {
+  // A fix Ticket is in the state only, so the breakdown does not name it.
+  return state.tickets
+    .filter((ticket) => !ticket.fix)
+    .flatMap((ticket) => {
+      const gone = !read.some((each) => each.name === ticket.name);
+      if (fixed(ticket) && (gone || changed.includes(ticketFile(ticket.name)))) {
+        return [refusal.fixed(ticket, gone ? 'removes or renames' : 'changes')];
+      }
+      return gone ? [refusal.gone(ticket)] : [];
+    });
+}
+
+const isMerging = (ticket: Ticket) => ticket.state === 'merged' || Boolean(ticket.merge);
+
+/**
+ * Why the breakdown as it is on disk cannot take the place of the approved one while the Build runs. A Ticket that has
+ * begun stays as it is, as nobody would tell its Implementer of a change.
+ */
+export function rebuildProblems(folder: string, state: State): string[] {
+  const now = documentsIn(folder);
+  const changed = differing(approvedDocuments(folder, approvalsOf(state)), now);
+  const read = [...now.keys()].filter(documents.breakdown.belongs).map((path) => ({ name: path.slice('docs/issues/'.length, -'.md'.length) }));
+  const back = (ticket: Ticket) => `A Ticket stays: put ${ticketFile(ticket.name)} back.`;
+  return keptProblems(state, read, changed, (ticket) => hasBegun(ticket) || isMerging(ticket), {
+    fixed: (ticket, how) =>
+      `The breakdown ${how} the Ticket ${ticket.name}, which has begun or is merged: put ${ticketFile(ticket.name)} back. Such a change goes through an Amendment, once a Blocker is open.`,
+    gone: (ticket) => `The breakdown removes or renames the Ticket ${ticket.name}. ${back(ticket)}`,
+  });
+}
+
+/** Takes over the Tickets of a Baseline that was approved during the Build, and gives each the state it is now in. */
+export function takeTickets(state: State, tickets: ReturnType<typeof readBreakdown>['tickets']): void {
+  readAgain(state, tickets);
+  applyBlockers(state);
+  settle(state.tickets);
+}
+
 /** Checks the draft against the Baseline and the Tickets as they are, and names everything that is wrong with it. */
 function checkDraft(folder: string, state: State, draft: Files) {
   const approved = approvedDocuments(folder, approvalsOf(state));
@@ -136,16 +185,18 @@ function checkDraft(folder: string, state: State, draft: Files) {
   }));
   const read = readBreakdown({ tickets: files, spec: textOf(draft, 'docs/spec.md'), design, repos: state.repos, folder });
   problems.push(...read.problems);
-  // A fix Ticket is in the state only, so the breakdown does not name it.
-  for (const ticket of state.tickets.filter((each) => !each.fix)) {
+  problems.push(
+    ...keptProblems(state, read.tickets, changed, isMerging, {
+      fixed: (ticket, how) =>
+        how === 'changes'
+          ? `The draft changes the Ticket ${ticket.name}, whose work is merged or being merged. Put its file back, and add a new Ticket that repairs the work.`
+          : `The draft removes or renames the Ticket ${ticket.name}. A Ticket stays: put ${ticketFile(ticket.name)} back.`,
+      gone: (ticket) => `The draft removes or renames the Ticket ${ticket.name}. A Ticket stays: put ${ticketFile(ticket.name)} back.`,
+    }),
+  );
+  for (const ticket of state.tickets.filter((each) => !each.fix && !isMerging(each) && hasBegun(each))) {
     const now = read.tickets.find((each) => each.name === ticket.name);
-    if (!now) {
-      problems.push(`The draft removes or renames the Ticket ${ticket.name}. A Ticket stays: put ${ticketFile(ticket.name)} back.`);
-    } else if ((ticket.state === 'merged' || ticket.merge) && changed.includes(ticketFile(ticket.name))) {
-      problems.push(
-        `The draft changes the Ticket ${ticket.name}, whose work is merged or being merged. Put its file back, and add a new Ticket that repairs the work.`,
-      );
-    } else if (now.repo && now.repo !== ticket.repo && hasBegun(ticket)) {
+    if (now?.repo && now.repo !== ticket.repo) {
       problems.push(`The draft moves the Ticket ${ticket.name}, which has begun, to another repo. Add a new Ticket instead.`);
     }
   }
@@ -216,7 +267,7 @@ export async function proposeAmendment(args: string[]): Promise<number> {
     for (const each of stopped) each.interrupt = { pid: process.pid };
     log(state, `propose-amendment ${blocker.number}: ${fingerprint}`);
 
-    const declares = (ticket: Ticket) => [...ticket.provides, ...ticket.uses].some((name) => names.has(nameKey(name).replace(/\s+/g, ' ')));
+    const declares = (ticket: Ticket) => [...ticket.provides, ...ticket.uses].some((name) => names.has(nameKey(name)));
     return {
       stopped: stopped.map((each) => each.name),
       said: [
@@ -331,6 +382,7 @@ export async function approveAmendment([number, given, text, ...rest]: string[])
     );
     if (problems.length > 0) throw refuseWith('The Amendment is not approved', problems);
 
+    commitNotes(folder, state.feature);
     const commit = commitDocuments(folder, draft, changed, `Feature ${state.feature}: Amendment for Blocker ${blocker.number}`);
     const fingerprints: Partial<Record<DocumentKind, string>> = {};
     for (const kind of documentKinds) {
@@ -351,9 +403,7 @@ export async function approveAmendment([number, given, text, ...rest]: string[])
     blocker.settled = { how: 'amendment', answer, at: new Date().toISOString(), changed };
     blocker.draft = null;
     renew(state, blocker);
-    readAgain(state, tickets);
-    applyBlockers(state);
-    settle(state.tickets);
+    takeTickets(state, tickets);
     const stopped = state.tickets.filter((each) => each.state === 'stopped' && each.interrupt?.pid === null).map((each) => each.name);
     for (const each of state.tickets) if (stopped.includes(each.name)) each.interrupt = { pid: process.pid };
     log(state, `approve amendment ${blocker.number}: ${given} at ${commit}: ${answer}`);
@@ -399,8 +449,7 @@ export async function startOver([name, ...rest]: string[]): Promise<number> {
   if (!name || rest.length > 0) throw new Refusal('Give the name of one Ticket.\nUsage: start-over <ticket>');
   const folder = findFeatureFolder(process.cwd());
   const claimed = await updateState(folder, (state) => {
-    const ticket = state.tickets.find((each) => each.name === name);
-    if (!ticket) throw new Refusal(`The Build has no Ticket "${name}".`);
+    const ticket = ticketOf(state, name);
     const waits = ['ready', 'waiting'].includes(ticket.state) && hasBegun(ticket);
     if ((ticket.state !== 'paused' && ticket.state !== 'stopped' && !waits) || ticket.merge) {
       throw new Refusal(

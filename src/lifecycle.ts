@@ -75,6 +75,15 @@ export function filesOf(folder: string, kind: DocumentKind): File[] {
     .map((path) => ({ path, content: readFileSync(join(folder, path)) }));
 }
 
+/** What is kept beside the documents, with no approval of its own. */
+const notes = ['docs/GLOSSARY.md', 'docs/adr', 'docs/research'];
+
+/** Commits the glossary, the ADRs and the research notes as they are, on their own, when any of them has changed. */
+export function commitNotes(folder: string, feature: string): void {
+  const onDisk = notes.flatMap((root) => filesUnder(folder, root));
+  workspace.commitOnly(folder, notes, () => true, onDisk, `Feature ${feature}: the glossary, the decisions and the research notes`);
+}
+
 /** The documents this command has read from a commit, which never changes what is in it. */
 const read = new Map<string, File[]>();
 

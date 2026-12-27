@@ -132,7 +132,7 @@ The session in this tab is the **Orchestrator**. It talks to you, and later keep
 /factory:grill-with-docs I want prices kept in cents, as sums in euros are off by a cent.
 ```
 
-Claude asks questions, each with the answer it recommends. Accept it or give your own. It writes the words you agree on to `docs\GLOSSARY.md`, and lasting decisions to `docs\adr\`.
+Claude asks questions, each with the answer it recommends. Accept it or give your own. It writes the words you agree on to `docs\GLOSSARY.md`, and lasting decisions to `docs\adr\`. These and the notes in `docs\research\` need no approval. They are committed along with your next approval.
 
 ### 3. Approve the Spec
 
@@ -233,6 +233,8 @@ Each Ticket then goes through these steps. You need do nothing.
 
 The Orchestrator tells you what waits for you, and which choices an Implementer made alone.
 
+If more work turns up, new Tickets can be added to the breakdown and approved again as above. Tickets that have not begun may change too. One that has begun or is merged may not: that needs a Blocker and an Amendment, as in step 8.
+
 ### 7. Watch, steer and pause
 
 Each tab is named after its Ticket, such as `01-items` or `01-items reviewer`. You can read along and type to an agent. If you interrupt one, it goes on when you write in its tab.
@@ -262,6 +264,8 @@ The Build started already, at 2026-12-27T13:27:01.206Z. Nothing changed. Go on w
 ...
 01-items: opened a tab for its Implementer
 ```
+
+If an agent's session ends twice before it gets anywhere, the Orchestrator tells you. Read in its tab why, put that right, and say to try again. It runs `build` and then `next`.
 
 ### 8. Answer a Blocker
 
@@ -359,7 +363,7 @@ None
 ===== Fingerprint: 63672bb79f65
 ```
 
-Read the diff. Then say that you approve it, and confirm when asked, or say what you want changed. Your comments become a Ticket, and the repo comes back to you afterwards.
+Read the diff. A note that begins "For the user:" is a Breaking or Default Change that your design does not list. If you approve the diff, the pull request text lists it. Then say that you approve it, and confirm when asked, or say what you want changed. Your comments become a Ticket, and the repo comes back to you afterwards.
 
 ```
 The final diff of store is approved, as of commit 7773bfb9ee. Run "next".

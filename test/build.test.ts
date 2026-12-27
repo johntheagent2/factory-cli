@@ -1,7 +1,8 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { approvedFeature, builder, built, checksOf, deslopped } from './builds.ts';
+import { approve, ticket } from './documents.ts';
 import { factory, factoryWith, git, ok, stateOf, write } from './support.ts';
 
 const plugin = resolve(import.meta.dirname, '..');
@@ -179,5 +180,78 @@ describe('status before the Build', () => {
     const { folder } = await approvedFeature({ '01-say-hello': {} });
 
     expect(await ok(folder, 'status')).not.toContain('Tickets:');
+  });
+});
+
+describe('a name of a Ticket that does not exist', () => {
+  it('is refused with the names that there are', async () => {
+    const { folder, fake } = await built({ '01-a': {}, '02-b': {} });
+
+    for (const args of [['accept-review', '03-c', 'fine'], ['start-over', '03-c'], ['impact', '03-c', 'x', '1', 'unclear', 'why']]) {
+      const { code, stderr } = await factoryWith(fake.env, folder, ...args);
+
+      expect(code, args[0]).not.toBe(0);
+      expect(stderr).toContain('The Build has no Ticket "03-c". The Tickets are: 01-a, 02-b.');
+    }
+  });
+});
+
+describe('a breakdown that is approved again during the Build', () => {
+  const approval = (folder: string) => stateOf(folder).approvals.breakdown.commit;
+
+  it('is what is built: a Ticket that has not begun is changed, and a new one is added', async () => {
+    const { folder, fake, run } = await built({ '01-a': {}, '02-b': { 'Blocked by': '01' } });
+    await run('next');
+
+    write(folder, 'docs/issues/02-b.md', ticket({ 'Blocked by': 'None', Provides: 'Story 2' }));
+    write(folder, 'docs/issues/03-c.md', ticket({ 'Blocked by': '02' }));
+    await approve(folder, 'breakdown');
+
+    expect(stateOf(folder).tickets).toMatchObject([
+      { name: '01-a', state: 'running' },
+      { name: '02-b', state: 'ready', dependencies: [], provides: ['Story 2'] },
+      { name: '03-c', state: 'waiting', dependencies: ['02-b'] },
+    ]);
+    await run('next');
+    expect(fake.terminals().map((each) => each.labels['factory.ticket'])).toEqual(['01-a', '02-b']);
+  });
+
+  it.each([
+    ['changes', (folder: string) => write(folder, 'docs/issues/01-a.md', ticket({ Provides: 'Story 1' }))],
+    ['removes', (folder: string) => rmSync(join(folder, 'docs/issues/01-a.md'))],
+  ])('is refused, with nothing changed, when it %s a Ticket that has begun', async (_how, change) => {
+    const { folder, run } = await built({ '01-a': {}, '02-b': {} });
+    await run('next');
+    const before = { tickets: stateOf(folder).tickets, approval: approval(folder), head: git(folder, 'rev-parse', 'HEAD') };
+
+    change(folder);
+    write(folder, 'docs/issues/03-c.md', ticket({}));
+    const shown = await ok(folder, 'show', 'breakdown');
+    const { code, stderr } = await factory(folder, 'approve', 'breakdown', /Fingerprint: (\w+)/.exec(shown)![1]!);
+
+    expect(code).not.toBe(0);
+    expect(shown).toContain('Approving it would be refused');
+    expect(stderr).toContain('put docs/issues/01-a.md back');
+    expect(stderr).toContain('an Amendment, once a Blocker is open');
+    expect({ tickets: stateOf(folder).tickets, approval: approval(folder), head: git(folder, 'rev-parse', 'HEAD') }).toEqual(before);
+  });
+});
+
+describe('the decisions of a Feature', () => {
+  it('are named to the Implementer, the Reviewer and the final Reviewer beside the glossary, when there are some', async () => {
+    const { folder, fake, run } = await built({ '01-a': {} });
+    write(folder, 'docs/GLOSSARY.md', 'terms\n');
+    write(folder, 'docs/adr/0001-greet.md', 'Greet.\n');
+    await run('next');
+    const implementer = builder(folder, '01-a', fake);
+    implementer.commit('a.txt', 'a\n');
+    await implementer.report();
+    await deslopped(folder, fake, '01-a');
+    await run('next');
+    await run('next');
+
+    const named = fake.terminals().filter((each) => each.labels['factory.role'] !== 'deslop');
+    expect(named.map((each) => each.labels['factory.role'])).toEqual(['implementer', 'reviewer', 'reviewer']);
+    for (const { argv } of named) expect(argv.at(-1)).toContain(`Decisions: ${join(folder, 'docs', 'adr')}`);
   });
 });

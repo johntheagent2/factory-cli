@@ -15,7 +15,7 @@ import { arrive, interruptFinal } from './pause.ts';
 import { finalNameOf, reportsOf, worktreeOf } from './places.ts';
 import { Refusal } from './refusal.ts';
 import { deliver, needOfFinal } from './attention.ts';
-import { agentArgv, commandLines, labelsOf, script, ticketFileOf } from './sessions.ts';
+import { agentArgv, commandLines, knowledgeLines, labelsOf, script, ticketFileOf } from './sessions.ts';
 import { findFeatureFolder, isAlive, log, oneWorktreeAtATime, readState, updateState, type FinalReview, type State, type Ticket } from './state.ts';
 import { readReviewFile } from './tickets.ts';
 import * as workspace from './workspace.ts';
@@ -114,7 +114,6 @@ export const tabNameOf = (repo: string) => `${repo} final review`;
 /** What the Reviewer of the whole diff is told: pointers, what to look for, and how to hand over. */
 function firstMessage(folder: string, state: State, repo: string, base: string): string[] {
   const docs = join(folder, 'docs');
-  const glossary = join(docs, 'GLOSSARY.md');
   const integration = workspace.integrationBranchOf(state.feature);
   const settled = state.blockers.filter((blocker) => blocker.settled).map((blocker) => blocker.number);
   const others = changedRepos(folder, state).filter((each) => each !== repo);
@@ -123,7 +122,7 @@ function firstMessage(folder: string, state: State, repo: string, base: string):
     `The fixed point is ${base}, where ${integration} left the main branch. The diff: git diff ${base}...HEAD`,
     `Spec: ${join(docs, 'spec.md')}`,
     `Design: ${join(docs, 'design.md')}`,
-    ...(existsSync(glossary) ? [`Glossary: ${glossary}`] : []),
+    ...knowledgeLines(docs),
     'The Tickets, each with its repo and the report of its Implementer:',
     ...state.tickets.map(
       (ticket) => `  ${ticket.repo}: ${ticketFileOf(folder, ticket)}${ticket.report ? `, report ${ticket.report.path}` : ''}`,

@@ -211,6 +211,20 @@ describe('a session that ended while its Ticket waits for it', () => {
     const news = await factoryWith(fake.env, folder, 'news');
     expect(news.stdout).toContain('has ended without a report');
     expect(news.stdout).toContain('Tell the user.');
+
+    const way = 'it ended twice before its first turn was over. Read in its tab why, and run "build" and "next" to try again';
+    expect(await run('status')).toContain(way);
+    expect(news.stdout).toContain(way);
+    expect(await run('next')).toContain(way);
+    expect(startedAs(fake, 'implementer')).toHaveLength(3);
+
+    expect(await run('build')).toContain('01-a: the session of its Implementer is tried again');
+    await run('next');
+    const tried = startedAs(fake, 'implementer')[3]!;
+    expect(flag(tried, '--resume')).toBe(flag(anew!, '--session-id'));
+    // The count is new: it is started anew once more, and then left again.
+    expect(flag((await again())[4]!, '--session-id')).not.toBe(flag(anew!, '--session-id'));
+    expect(await again()).toHaveLength(5);
   });
 
   it('counts anew after a hand-over, and a session that had a turn is resumed again', async () => {

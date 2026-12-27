@@ -243,6 +243,12 @@ describe('the Goldfish', () => {
     }
   });
 
+  it('is given the decisions beside the glossary, for each document', () => {
+    const skill = read('skills', 'goldfish', 'SKILL.md');
+    expect(skill.match(/^Glossary: .*\nDecisions: <path of docs\/adr, or "none">$/gm)).toHaveLength(3);
+    expect(read('agents', 'goldfish.md')).toContain('docs/adr/');
+  });
+
   it('reviews the design for risks and the breakdown for readiness', () => {
     const skill = read('skills', 'goldfish', 'SKILL.md');
     for (const review of ['design-risks', 'breakdown-readiness']) {

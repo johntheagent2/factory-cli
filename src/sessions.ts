@@ -3,13 +3,13 @@
  * the repo it works in, and a first message of pointers. Carried over from the factory's launch of a session, as far as
  * Claude Code's command line and settings can say it.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { concerns } from './blockers.ts';
 import { plugin, reportsOf, worktreeOf } from './places.ts';
 import type { AgentRole, State, Ticket } from './state.ts';
-import { integrationBranchOf, ticketBranchOf } from './workspace.ts';
+import { holds, integrationBranchOf, mergeThatTook, ticketBranchOf } from './workspace.ts';
 
 export { plugin, reportsOf, worktreeOf };
 
@@ -134,14 +134,13 @@ export const ticketFileOf = (folder: string, ticket: Ticket) => ticket.fix ?? jo
 
 function implementerMessage(folder: string, state: State, ticket: Ticket): string[] {
   const docs = join(folder, 'docs');
-  const glossary = join(docs, 'GLOSSARY.md');
   const reports = reportsOf(folder, ticket.name);
   return [
     `You are the Implementer of the Ticket ${ticket.name}. Build it in this worktree, on its branch ${ticketBranchOf(state.feature, ticket.name)}.`,
     `Spec: ${join(docs, 'spec.md')}`,
     `Design: ${join(docs, 'design.md')}`,
     `Ticket: ${ticketFileOf(folder, ticket)}`,
-    ...(existsSync(glossary) ? [`Glossary: ${glossary}`] : []),
+    ...knowledgeLines(docs),
     ...elsewhere(folder, state, ticket),
     ...commandLines(state, ticket),
     `Report folder: ${reports}`,
@@ -149,10 +148,35 @@ function implementerMessage(folder: string, state: State, ticket: Ticket): strin
   ];
 }
 
-function deslopMessage(_folder: string, state: State, ticket: Ticket): string[] {
+/** What a Ticket that has taken the main branch in is said to hold beyond its own work. */
+export function takenInNote(worktree: string, takenIn: string): string {
+  const merge = mergeThatTook(worktree, takenIn);
+  const own = merge ? `its merge commit (git show --cc ${merge}) and the commits after it` : `the commits after ${takenIn}`;
+  return `That is the Feature's work with the main branch taken in and the conflicts resolved, without what others did on that branch. What the Ticket itself did is in ${own}.`;
+}
+
+/** The diff of a Ticket, as an agent is to read it. */
+function diffLines(folder: string, state: State, { name, takesIn }: Ticket): string[] {
+  const worktree = worktreeOf(folder, name);
+  const taken = takesIn && holds(worktree, takesIn) ? takesIn : null;
+  const diff = `The diff of the Ticket: git diff ${taken ?? integrationBranchOf(state.feature)}...HEAD`;
+  return taken ? [diff, takenInNote(worktree, taken)] : [diff];
+}
+
+/** Where the glossary and the decisions of the Feature are, those that there are. */
+export function knowledgeLines(docs: string): string[] {
+  const glossary = join(docs, 'GLOSSARY.md');
+  const decisions = join(docs, 'adr');
+  return [
+    ...(existsSync(glossary) ? [`Glossary: ${glossary}`] : []),
+    ...(existsSync(decisions) && readdirSync(decisions).length > 0 ? [`Decisions: ${decisions}`] : []),
+  ];
+}
+
+function deslopMessage(folder: string, state: State, ticket: Ticket): string[] {
   return [
     `You are the deslop of the Ticket ${ticket.name}. Remove the AI slop from its diff, in this worktree, on its branch ${ticketBranchOf(state.feature, ticket.name)}.`,
-    `The diff of the Ticket: git diff ${integrationBranchOf(state.feature)}...HEAD`,
+    ...diffLines(folder, state, ticket),
     ...commandLines(state, ticket),
     `When you are done and everything is committed, also if you changed nothing, run in the worktree: ${script} deslop-done`,
   ];
@@ -161,14 +185,13 @@ function deslopMessage(_folder: string, state: State, ticket: Ticket): string[] 
 /** What the Reviewer reads and how it hands over: pointers only. */
 export function reviewerPointers(folder: string, state: State, ticket: Ticket): string[] {
   const docs = join(folder, 'docs');
-  const glossary = join(docs, 'GLOSSARY.md');
   const settled = state.blockers.filter((blocker) => blocker.settled && concerns(blocker, ticket.name));
   return [
-    `The diff of the Ticket: git diff ${integrationBranchOf(state.feature)}...HEAD`,
+    ...diffLines(folder, state, ticket),
     `Spec: ${join(docs, 'spec.md')}`,
     `Design: ${join(docs, 'design.md')}`,
     `Ticket: ${ticketFileOf(folder, ticket)}`,
-    ...(existsSync(glossary) ? [`Glossary: ${glossary}`] : []),
+    ...knowledgeLines(docs),
     ...elsewhere(folder, state, ticket),
     `The Implementer's report: ${ticket.report!.path}`,
     ...(settled.length > 0

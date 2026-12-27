@@ -2,6 +2,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
+import { approve, ticket } from './documents.ts';
 import { builder, built, checksOf, deslopped, finalReviewer } from './builds.ts';
 import { commit, factory, factoryFed, factoryWith, git, ok, startFactory, stateOf, tempDir, write, type Herdr } from './support.ts';
 
@@ -191,6 +192,36 @@ describe('a main branch that cannot be taken in', () => {
     expect(git(remote, 'show', 'greeting:hello.txt')).toBe('hi and hello');
   });
 
+  it('makes a fix Ticket whose diff is not given what others did on main as its own', async () => {
+    const { folder, fake, run, remote } = await approved();
+    const upstream = moveMain(remote, { 'hello.txt': 'hi\n', 'theirs.txt': 'theirs\n' });
+    await ok(folder, 'catch-up');
+    // A Ticket that raises a Blocker, so that the fix Ticket is read before it merges.
+    write(folder, 'docs/issues/02-b.md', ticket({}));
+    await approve(folder, 'breakdown');
+    await run('next');
+    await builder(folder, '02-b', fake).raise({ inQuestion: ['Story 1'] });
+
+    const { worktree } = builder(folder, 'fix_1_web', fake);
+    mergeAsImplementer(worktree, upstream, { 'hello.txt': 'hi and hello\n' });
+    const merge = git(worktree, 'rev-parse', 'HEAD');
+    const said = await finish(folder, fake, run, 'fix_1_web', {});
+
+    const messageOf = (role: string) =>
+      fake.terminals().find((each) => each.labels['factory.ticket'] === 'fix_1_web' && each.labels['factory.role'] === role)!.argv.at(-1)!;
+    for (const role of ['deslop', 'reviewer']) {
+      expect(messageOf(role), role).toContain(`git diff ${upstream}...HEAD`);
+      expect(messageOf(role), role).toContain(`git show --cc ${merge}`);
+      expect(messageOf(role), role).not.toContain(`git diff ${integration}...HEAD`);
+    }
+    const question = readFileSync(/whole message: (.+\.md)/.exec(said)![1]!.trim(), 'utf8');
+    expect(question).toContain(`git show --cc ${merge}`);
+    expect(question).not.toContain('against the integration branch');
+    const diff = readFileSync(/against [^\n]*?: (.+\.diff)/.exec(question)![1]!.trim(), 'utf8');
+    expect(diff).toContain('hi and hello');
+    expect(diff).not.toContain('theirs');
+  });
+
   it('with checks that fail after the merge makes a fix Ticket with the end of their output', async () => {
     const { folder, clone, remote } = await approved();
     const upstream = moveMain(remote, { broken: 'yes\n' });
@@ -306,9 +337,11 @@ describe('the PR text', () => {
 
     write(folder, 'docs/pr/web.md', '## Summary\n\nHello.\n');
     write(folder, 'docs/other.md', 'Not part of it.\n');
+    write(folder, 'docs/GLOSSARY.md', 'Hello: the greeting.\n');
     await ok(folder, 'save-pr', 'web');
 
     expect(git(folder, 'show', '--name-only', '--format=', 'HEAD')).toBe('docs/pr/web.md');
+    expect(git(folder, 'show', '--name-only', '--format=', 'HEAD~1')).toBe('docs/GLOSSARY.md');
     expect(git(folder, 'status', '--porcelain')).toBe('?? docs/other.md');
     const said = await run('next');
     expect(said).toContain(`web: PR text: ${join(folder, 'docs/pr/web.md')}`);

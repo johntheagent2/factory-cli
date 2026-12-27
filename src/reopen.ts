@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import * as herdr from './herdr.ts';
 import { toSend } from './lifecycle.ts';
-import { finalNameOf, reportsOf } from './places.ts';
+import { finalNameOf, finalRepoOf, reportsOf } from './places.ts';
 import { isAlive, log, readState, updateState, type AgentRole, type Reopen, type Session, type State, type Ticket } from './state.ts';
 
 /**
@@ -122,6 +122,34 @@ export async function noteEnded(folder: string): Promise<void> {
       log(now, `${found.name}: the session of its ${found.role} has ended, and is ${how === 'anew' ? 'started anew' : 'resumed'}`);
     });
   }
+}
+
+/**
+ * Starts the count anew for each session that has ended and is waited for, so that the next "next" opens also one that was
+ * left to the user. Says which.
+ */
+export async function countAnew(folder: string): Promise<string[]> {
+  const said: string[] = [];
+  for (const found of heldSessions(await readState(folder))) {
+    const { terminal, closed, resumed, anew } = found.session;
+    if (!found.wanted || !terminal || closed || !(resumed || anew)) continue;
+    try {
+      if (herdr.standingOf(terminal)?.how !== 'ended') continue;
+    } catch {
+      continue;
+    }
+    await updateState(folder, (now) => {
+      const held = heldSessions(now).find(sameAs(found))?.session;
+      if (held?.terminal !== terminal) return;
+      handedOver(held);
+      const repo = finalRepoOf(now, found.name);
+      const name = repo ?? found.name;
+      const agent = `${repo ? 'final ' : ''}${found.role === 'reviewer' ? 'Reviewer' : 'Implementer'}`;
+      log(now, `${name}: the session of its ${agent} is tried again`);
+      said.push(`${name}: the session of its ${agent} is tried again.`);
+    });
+  }
+  return said;
 }
 
 /** Records that a session that was to be opened again is there, and returns what its message told. */

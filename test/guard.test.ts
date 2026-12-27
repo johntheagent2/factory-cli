@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { built } from './builds.ts';
-import { factoryFed, ok, repo, stateFile, stateOf, tempDir } from './support.ts';
+import { factory, factoryFed, ok, repo, stateFile, stateOf, tempDir } from './support.ts';
 
 let folder: string;
 let worktree: string;
@@ -266,6 +266,77 @@ describe.concurrent('a decision of the user', () => {
     await shells('deslop', 'node "{S}" deslop-done', passed);
     for (const role of ['orchestrator', 'implementer', 'reviewer'] as const) await shells(role, 'node "{S}" deslop-done', refused);
     await shells('deslop', 'node "{S}" report-done "{R}/report.md"', refused);
+  });
+});
+
+describe.concurrent('who may run a command', () => {
+  const anyone: Role[] = ['orchestrator', 'implementer', 'deslop', 'reviewer'];
+  const user: Role[] = ['orchestrator'];
+  const may: Record<string, Role[]> = {
+    init: user,
+    'confirm-repo': user,
+    prove: user,
+    open: user,
+    status: anyone,
+    build: user,
+    next: user,
+    pause: user,
+    resume: user,
+    news: user,
+    'report-done': ['implementer'],
+    'deslop-done': ['deslop'],
+    'report-review': ['reviewer'],
+    'accept-review': user,
+    'escalate-review': user,
+    show: anyone,
+    approve: user,
+    'send-back': user,
+    'catch-up': user,
+    'land-repo': user,
+    'save-pr': user,
+    'draft-amendment': user,
+    'propose-amendment': user,
+    'reject-amendment': user,
+    'start-over': user,
+    'turn-ended': [],
+    impact: user,
+    'raise-blocker': agents,
+    blocker: anyone,
+    answer: user,
+    guard: user,
+  };
+
+  it('is said here for every command that there is', async () => {
+    const { stderr } = await factory(folder);
+    const listed = stderr.split('\n').filter((line) => line.startsWith('  ')).map((line) => line.trim().split(' ')[0]!);
+
+    expect(Object.keys(may).sort()).toEqual(listed.sort());
+  });
+
+  it.each(Object.entries(may))('"%s" is for these alone', async (command, who) => {
+    for (const role of roles) {
+      const { code, stderr } = await call(role, 'Bash', { command: at(`node "{S}" ${command}`) });
+
+      expect({ role, code, stderr: who.includes(role) ? stderr : '' }).toEqual({ role, code: who.includes(role) ? 0 : 2, stderr: '' });
+    }
+  });
+
+  it.each([
+    ['implementer', 'report-review', "It is the Reviewer's."],
+    ['orchestrator', 'report-done', "It is the Implementer's."],
+    ['reviewer', 'prove', "It is the Orchestrator's."],
+    ['implementer', 'deslop-done', "It is deslop's."],
+  ] as const)('tells the %s whose "%s" is', async (role, command, whose) => {
+    expect(await refused(role, 'Bash', { command: at(`node "{S}" ${command}`) })).toContain(whose);
+  });
+
+  it('has the Impact check keep every decision of the user out of its answer', async () => {
+    const { permissions } = JSON.parse(readFileSync(join(folder, '.claude/settings.json'), 'utf8'));
+    const decisions = new Set((permissions.ask as string[]).map((rule) => /factory\.ts\*([a-z-]+)\*/.exec(rule)![1]!));
+    const agent = readFileSync(join(import.meta.dirname, '../agents/impact.md'), 'utf8');
+    const words = /Do not use the words (.+?) in it/.exec(agent)![1]!.split(/, | or /);
+
+    expect(words.sort()).toEqual([...decisions].sort());
   });
 });
 

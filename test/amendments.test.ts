@@ -223,19 +223,30 @@ describe('propose-amendment', () => {
 });
 
 describe('approve amendment', () => {
+  it('first commits the glossary, the ADRs and the research notes as they are', async () => {
+    const { folder, run } = await raised();
+    draft(folder, 'docs/design.md', changed('It is formal.'));
+    write(folder, 'docs/adr/0001-formal.md', 'Formal.\n');
+
+    await run('approve', 'amendment', '1', await propose(run), 'Formal');
+
+    expect(committed(folder)).toEqual(['docs/design.md']);
+    expect(git(folder, 'show', '--name-only', '--format=', 'HEAD~1')).toBe('docs/adr/0001-formal.md');
+  });
+
   it('commits just the change, approves the Baseline as a whole and tells each that waited what changed', async () => {
     const { folder, fake, run } = await raised();
     draft(folder, 'docs/design.md', changed());
     draft(folder, 'docs/issues/05-e.md', ticket());
     draft(folder, 'docs/issues/03-c.md', ticket({ ...uses, ...after('05') }));
     const fingerprint = await propose(run);
-    write(folder, 'docs/GLOSSARY.md', 'terms\n');
+    write(folder, 'docs/other.md', 'other\n');
 
     const said = await run('approve', 'amendment', '1', fingerprint, 'Be casual');
 
     expect(said).toContain('docs/design.md');
     expect(committed(folder).sort()).toEqual(['docs/design.md', 'docs/issues/03-c.md', 'docs/issues/05-e.md']);
-    expect(git(folder, 'status', '--porcelain', '-uall')).toBe('?? docs/GLOSSARY.md');
+    expect(git(folder, 'status', '--porcelain', '-uall')).toBe('?? docs/other.md');
     expect(existsSync(draftDocs(folder))).toBe(false);
     const status = await run('status');
     expect(status).not.toContain('Nothing starts or merges');

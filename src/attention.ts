@@ -81,7 +81,10 @@ function needFor(session: Session, role: AgentRole, owed: boolean, sent: boolean
   }
   if (how === 'error') return need('failed', `failed: ${message}`);
   if (how === 'ended') {
-    const again = role !== 'deslop' && planFor(session) ? ', and "next" opens it again' : '';
+    // Herdr may not know the turns of one that has ended later, so one that it knows now counts.
+    const plan = planFor({ ...session, turned: session.turned || seen.turn > 0 });
+    const left = ': it ended twice before its first turn was over. Read in its tab why, and run "build" and "next" to try again';
+    const again = role === 'deslop' ? '' : plan ? ', and "next" opens it again' : left;
     return need('ended', `has ended without ${handOver[role]}${again}`);
   }
   if (isAtQuestion(session, seen)) {

@@ -10,8 +10,8 @@ import { blockerNumbered } from './commands.ts';
 import { haltStopped } from './next.ts';
 import { plugin, reportsOf, worktreeOf } from './places.ts';
 import { Refusal } from './refusal.ts';
-import { ticketFileOf } from './sessions.ts';
-import { findFeatureFolder, log, updateState, type Blocker, type State, type Ticket } from './state.ts';
+import { takenInNote, ticketFileOf } from './sessions.ts';
+import { findFeatureFolder, log, ticketOf, updateState, type Blocker, type State, type Ticket } from './state.ts';
 import * as workspace from './workspace.ts';
 
 const idOf = (ticket: Ticket) => ticket.checked!.diff.slice(0, 12);
@@ -47,12 +47,14 @@ const commandOf = (ticket: string, id: string) =>
   `node "${join(plugin, 'src/factory.ts')}" impact ${ticket} ${id} <blocker> <affected|not-affected|unclear> '<reason>'`;
 
 /** The question about one Ticket, with all the Blockers it needs a verdict on. */
-function questionOf(folder: string, state: State, ticket: Ticket, blockers: Blocker[], diff: string): string {
+function questionOf(folder: string, state: State, ticket: Ticket, blockers: Blocker[], diff: string, taken: string | null): string {
   const docs = join(folder, 'docs');
   return [
     `# Impact check ${idOf(ticket)} of the Ticket ${ticket.name}`,
     [
-      `The diff of the Ticket against the integration branch, whole: ${diff}`,
+      ...(taken
+        ? [`The diff of the Ticket against the commit ${taken} of the main branch, whole: ${diff}`, takenInNote(worktreeOf(folder, ticket.name), taken)]
+        : [`The diff of the Ticket against the integration branch, whole: ${diff}`]),
       `The work of the Ticket, to read around the diff: ${worktreeOf(folder, ticket.name)}`,
       `Spec: ${join(docs, 'spec.md')}`,
       `Design: ${join(docs, 'design.md')}`,
@@ -88,8 +90,10 @@ export function writeImpactChecks(folder: string, state: State): string[] {
     const question = join(reports, `impact-${id}.md`);
     const { base, commit } = ticket.checked!;
     mkdirSync(reports, { recursive: true });
-    writeFileSync(diff, workspace.diffBetween(join(folder, ticket.repo), base, commit));
-    writeFileSync(question, `${questionOf(folder, state, ticket, blockers, diff)}\n`);
+    const clonePath = join(folder, ticket.repo);
+    const from = workspace.diffStart(clonePath, ticket.takesIn, base, commit);
+    writeFileSync(diff, workspace.diffBetween(clonePath, from, commit));
+    writeFileSync(question, `${questionOf(folder, state, ticket, blockers, diff, from === base ? null : from)}\n`);
     return [
       `${ticket.name}: an Impact check is due for Blocker ${numbersOf(blockers)}. Start a "factory:impact" subagent with this path as its whole message: ${question}`,
       `${ticket.name}: then record its verdict on each Blocker: ${commandOf(ticket.name, id)}`,
@@ -105,8 +109,7 @@ export async function impact([name, id, number, verdict, given, ...rest]: string
   }
   const folder = findFeatureFolder(process.cwd());
   const { said, stopped } = await updateState(folder, (state) => {
-    const ticket = state.tickets.find((each) => each.name === name);
-    if (!ticket) throw new Refusal(`The Build has no Ticket "${name}".`);
+    const ticket = ticketOf(state, name);
     const blocker = blockerNumbered(state, number);
     const needless = (why: string) => ({ said: `${why}, so it needs no verdict. Nothing is recorded. Run "next".`, stopped: [] as string[] });
     if (!unsettled(blocker)) return needless(`Blocker ${blocker.number} is settled`);

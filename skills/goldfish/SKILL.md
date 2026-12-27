@@ -39,6 +39,7 @@ For the Spec:
 Your review instructions: <path from the table>
 Document to review: <path of the Spec>
 Glossary: <path of docs/GLOSSARY.md, or "none">
+Decisions: <path of docs/adr, or "none">
 Clones of the repos: <path of each clone>
 ```
 
@@ -49,6 +50,7 @@ Your review instructions: <path from the table>
 Document to review: <path of docs/design.md>
 Spec: <path of the Spec>
 Glossary: <path of docs/GLOSSARY.md, or "none">
+Decisions: <path of docs/adr, or "none">
 Clones of the repos: <path of each clone>
 ```
 
@@ -60,6 +62,7 @@ Documents to review: <path of each Ticket>
 Spec: <path of the Spec>
 Design: <path of docs/design.md>
 Glossary: <path of docs/GLOSSARY.md, or "none">
+Decisions: <path of docs/adr, or "none">
 Clones of the repos: <path of each clone>
 ```
 

@@ -14,14 +14,11 @@ import { parse, type Command, type Word } from './shell.ts';
 import { concerns, unsettled } from './blockers.ts';
 import { parseState, stateName, type State } from './state.ts';
 
-/** The commands of the script, and those of them that are decisions of the user, from its table. */
-export interface Commands {
-  names: string[];
-  decisions: string[];
-}
-
 const roles = ['orchestrator', 'implementer', 'deslop', 'reviewer'] as const;
-type Role = (typeof roles)[number];
+export type Role = (typeof roles)[number];
+
+/** The script's table of commands, as far as it says whose each one is. */
+export type Commands = Record<string, { by?: Role[]; decision?: true }>;
 
 interface Session {
   role: Role;
@@ -432,61 +429,39 @@ const namedBy = ({ words, program, code, content }: Simple, withProgram = false)
 ];
 
 /** The command of the script that this runs, or null. */
-function scriptCommand({ words, name }: Simple, { names }: Commands): string | null {
+function scriptCommand({ words, name }: Simple, commands: Commands): string | null {
   if (name === 'git' || readers.has(name)) return null;
   const at = words.findIndex((word) => nameOf(word.text) === 'factory.ts');
   const command = at < 0 ? undefined : words[at + 1]?.text;
   if (command === undefined) return null;
   if (/^[$%]/.test(command)) return command;
-  return names.includes(command) ? command : null;
+  return Object.hasOwn(commands, command) ? command : null;
 }
 
+/** How the commands of each role are spoken of. */
+const owners: Record<Role, string> = {
+  orchestrator: "the Orchestrator's",
+  implementer: "the Implementer's",
+  deslop: "deslop's",
+  reviewer: "the Reviewer's",
+};
+
+const whose = (by: Role[]) =>
+  by.length === 0
+    ? 'It is what a hook of a session runs.'
+    : `It is ${by.map((role) => owners[role]).join(by.length > 2 ? ', ' : ' and ')}.`;
+
 function scriptDenial({ role, commands }: Session, command: string): Denial | null {
-  if (command === 'turn-ended') {
-    return deny('Do not run "turn-ended". It is what the hook of a session runs when its turn ends.', 'Run "status" to see the Build.');
-  }
-  if (role === 'orchestrator') {
-    if (command === 'report-review') {
-      return deny('Do not run "report-review". It is the Reviewer\'s.', 'Wait for it, then run "next".');
-    }
-    if (command === 'report-done' || command === 'raise-blocker') {
-      return deny(`Do not run "${command}". It is the Implementer's.`, 'Wait for it, then run "next".');
-    }
-    return command === 'deslop-done'
-      ? deny('Do not run "deslop-done". It is the command of a Ticket\'s deslop.', 'Wait for it, then run "next".')
-      : null;
-  }
-  const report = { implementer: '"report-done"', deslop: '"deslop-done"', reviewer: '"report-review"' }[role];
-  const own = `Report with ${report}, and "status" shows the Build.`;
-  if (command === 'report-done' && role === 'deslop') return deny('Do not run "report-done". It is the Implementer\'s report.', own);
-  if (command === 'deslop-done' && role !== 'deslop') {
-    return deny('Do not run "deslop-done". It is the command of a Ticket\'s deslop, which the script starts.', own);
-  }
-  if (command === 'impact') {
-    return deny('Do not run "impact". The Orchestrator records what the Impact check answers.', own);
-  }
-  if (command === 'accept-review' || command === 'escalate-review') {
-    return deny(`Do not run "${command}". The Orchestrator judges the findings that are left.`, own);
-  }
-  if (command === 'report-review' && role !== 'reviewer') {
-    return deny('Do not run "report-review". It is the Reviewer\'s.', own);
-  }
-  if (commands.decisions.includes(command)) {
-    return deny(
-      `Do not run "${command}". It is a decision of the user, which only their own session may ask them about.`,
-      own,
-    );
-  }
-  if (['init', 'open', 'build', 'next', 'pause', 'resume', 'news', 'draft-amendment', 'propose-amendment', 'reject-amendment', 'send-back', 'catch-up', 'save-pr'].includes(command)) {
-    return deny(`Do not run "${command}". It belongs to the Orchestrator, and whoever runs "next" takes its place.`, own);
-  }
+  const report = { orchestrator: '', implementer: '"report-done"', deslop: '"deslop-done"', reviewer: '"report-review"' }[role];
+  const instead = report ? `Report with ${report}, and "status" shows the Build.` : 'Wait for it, then run "next".';
   if (/^[$%]/.test(command)) {
-    return deny(`Do not run the script with the command in a variable (${command}).`, 'Write the command out.');
+    // The Orchestrator's own decisions are asked about, whatever they are written as.
+    return role === 'orchestrator' ? null : deny(`Do not run the script with the command in a variable (${command}).`, 'Write the command out.');
   }
-  if (role === 'reviewer' && !['status', 'show', 'blocker', 'report-review', 'raise-blocker'].includes(command)) {
-    return deny(`Do not run "${command}". A Reviewer changes nothing.`, own);
-  }
-  return null;
+  const { by = ['orchestrator'], decision } = commands[command]!;
+  if (by.includes(role)) return null;
+  const why = decision ? 'It is a decision of the user, which only their own session may ask them about.' : whose(by);
+  return deny(`Do not run "${command}". ${why}`, by.length === 0 ? 'Run "status" to see the Build.' : instead);
 }
 
 /* Git */

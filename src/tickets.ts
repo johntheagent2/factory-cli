@@ -234,7 +234,7 @@ export function readBlockerFile(markdown: string, known: ReturnType<typeof known
   if (!/^(?:[-*+]\s+)?none\.?$/i.test(listed)) {
     const given = listed.split(/\r?\n/).flatMap((line) => line.replace(/^\s*[-*+]\s+/, '').split(','));
     for (const each of given.map((name) => name.replaceAll('`', '').trim()).filter(Boolean)) {
-      const name = names.get(nameKey(each).replace(/\s+/g, ' '));
+      const name = names.get(nameKey(each));
       if (name) inQuestion.push(name);
       else {
         problems.push(
@@ -348,7 +348,7 @@ export function readBreakdown({ tickets: files, spec, design, repos, folder }: B
     return seen;
   };
   for (const { name, provides, uses } of tickets) {
-    for (const each of new Set([...provides, ...uses])) {
+    for (const each of new Map([...provides, ...uses].map((name) => [nameKey(name), name])).values()) {
       const known = isStory(each) ? stories.has(Number(/\d+/.exec(each)![0])) : contracts.has(nameKey(each));
       if (!known) {
         problems.push(
