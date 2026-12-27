@@ -64,7 +64,7 @@ describe('a Ticket whose checks pass', () => {
     expect(merged).toContain('review note: A shorter name: In hello.txt: A shorter name.');
     expect(await run('status')).toContain('review note: A shorter name');
     expect(git(clone, 'show', `${integration}:hello.txt`)).toBe('hello');
-    expect(fake.tabs().map((tab) => tab.id)).toEqual(['tb-user']);
+    expect(fake.tabs().map((tab) => tab.name)).toEqual(['1', 'web final review']);
     expect(ticketOf(folder).attempts).toBe(0);
   });
 });

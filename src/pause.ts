@@ -16,6 +16,7 @@ import {
   readState,
   updateState,
   type AgentRole,
+  type Job,
   type Running,
   type Session,
   type State,
@@ -42,8 +43,8 @@ export async function arrive(session: Session): Promise<void> {
 }
 
 /** What becomes of a session that the pause is to interrupt, and why it waits if it does. */
-function interrupt(ticket: Ticket, session: Session): { how: 'interrupted' | 'not at work' | 'later'; why?: string } {
-  const opening = ticket.job?.kind === 'open' && isAlive(ticket.job.pid);
+function interrupt(job: Job | null, session: Session): { how: 'interrupted' | 'not at work' | 'later'; why?: string } {
+  const opening = job?.kind === 'open' && isAlive(job.pid);
   const terminal = session.terminal ?? (opening ? null : herdr.terminalLabelled('factory.session', session.id));
   if (!terminal) return { how: opening ? 'later' : 'not at work' };
   const seen = herdr.standingOf(terminal);
@@ -69,7 +70,7 @@ export async function interruptPaused(folder: string, name: string): Promise<str
     if (typeof session.pause !== 'object' || session.pause.pid !== process.pid) continue;
     let outcome: ReturnType<typeof interrupt>;
     try {
-      outcome = interrupt(ticket, session);
+      outcome = interrupt(ticket.job, session);
     } catch (error) {
       outcome = { how: 'later', why: (error as Error).message };
     }
@@ -94,10 +95,39 @@ export async function interruptPaused(folder: string, name: string): Promise<str
   return left;
 }
 
+/**
+ * The same for the final Reviewer of a repo. The reading of one that was at work ends with it, and is asked for again
+ * after "resume".
+ */
+export async function interruptFinal(folder: string, repo: string): Promise<string[]> {
+  const entry = (await readState(folder)).finals.find((each) => each.repo === repo)!;
+  const { session, job } = entry;
+  if (!session || typeof session.pause !== 'object' || session.pause.pid !== process.pid) return [];
+  let outcome: ReturnType<typeof interrupt>;
+  try {
+    outcome = interrupt(job, session);
+  } catch (error) {
+    outcome = { how: 'later', why: (error as Error).message };
+  }
+  await updateState(folder, (now) => {
+    const current = now.finals.find((each) => each.repo === repo)!;
+    const held = current.session;
+    // Its report may have come meanwhile.
+    if (held?.id !== session.id || current.read || typeof held.pause !== 'object' || held.pause.pid !== process.pid) return;
+    if (outcome.how === 'later') held.pause = { pid: null };
+    else delete held.pause;
+    if (outcome.how === 'interrupted') {
+      current.reading = null;
+      log(now, `${repo}: its final Reviewer is interrupted by the pause`);
+    }
+  });
+  return outcome.why ? [`${repo}: its final Reviewer is not interrupted yet, as ${outcome.why}. "next" does it.`] : [];
+}
+
 export async function pause(given: string[]): Promise<number> {
   if (given.length > 0) throw new Refusal('"pause" takes no arguments. It pauses the whole Build.');
   const folder = findFeatureFolder(process.cwd());
-  const { names, commands } = await updateState(folder, (state) => {
+  const { names, repos, commands } = await updateState(folder, (state) => {
     if (!state.build) throw new Refusal('The Build has not started, so there is nothing to pause.');
     if (state.paused) throw new Refusal(`The Build is paused already, since ${state.paused.at}. Go on with "resume".`);
     state.paused = { at: new Date().toISOString() };
@@ -119,11 +149,19 @@ export async function pause(given: string[]): Promise<number> {
         if (!names.includes(ticket.name)) names.push(ticket.name);
       }
     }
+    const repos: string[] = [];
+    for (const { repo, session, job, read } of state.finals) {
+      // One that is being started is marked by the command that starts it.
+      if (!session || session.closed || read || (!session.terminal && job?.kind === 'open' && isAlive(job.pid))) continue;
+      session.pause = { pid: process.pid };
+      repos.push(repo);
+    }
     log(state, 'pause');
-    return { names, commands };
+    return { names, repos, commands };
   });
   if (commands.length > 0) endCommands(...commands);
   for (const name of names) for (const line of await interruptPaused(folder, name)) console.log(line);
+  for (const repo of repos) for (const line of await interruptFinal(folder, repo)) console.log(line);
   console.log('The Build is paused. Nothing starts, is checked, sent or merged until "resume".');
   return 0;
 }
@@ -148,6 +186,7 @@ export async function resume(given: string[]): Promise<number> {
         if (session.pause !== 'interrupted' || !waitsFor(ticket, role)) delete session.pause;
       }
     }
+    for (const { session } of state.finals) delete session?.pause;
     log(state, 'resume');
   });
   console.log('The Build goes on. Run "next": it tells the sessions that were interrupted to go on.');

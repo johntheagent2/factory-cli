@@ -22,6 +22,7 @@ Here only the script starts agents, but for the subagent of an Impact check, as 
 
 - Never start an Implementer or a review yourself, neither with the Agent tool nor with Herdr.
 - Never edit code, in a clone or a worktree, and never edit the state file `factory-state.json`.
+- Never approve a final diff or send a repo back without the user's words for it.
 - Never merge, and never run `report-done` or `raise-blocker`, which are the Implementer's, `report-review`, which is the Reviewer's, or `deslop-done`, which is deslop's. `next` also starts deslop and drops its work when that fails, which needs nothing from you.
 - Never settle a Blocker yourself. Only the user decides.
 - Never change the Spec, the design or a Ticket in `docs/` while the Build runs. Draft the change as under 5.
@@ -55,7 +56,7 @@ After each `next` has ended, keep one `news` running in the background:
 news
 ```
 
-It waits, and ends when something needs you, with a line for each thing. Do what a line says, or tell the user what is needed and in which tab. Then start `news` again. A second one takes over from the first, which ends without a word. Stop once it says that every Ticket is merged.
+It waits, and ends when something needs you, with a line for each thing. Do what a line says, or tell the user what is needed and in which tab. Then start `news` again. A second one takes over from the first, which ends without a word. It goes on after the last merge, as the final diffs are still to come. Stop once it says that every changed repo is approved, or that no repo has changed.
 
 ## Pause and resume
 
@@ -163,4 +164,33 @@ impact <ticket> <check id> <blocker> <affected|not-affected|unclear> '<reason>'
 
 It is no decision of the user. Affected and unclear stop the Ticket and Hold what depends on it, so tell the user. Then run `next`. When the command refuses the id as out of date, run `next` and have the new question read.
 
-Done when the script says that every Ticket is merged.
+## 9. The final diffs
+
+When every Ticket is merged, `next` has a Reviewer read the whole diff of each repo that changed. What it finds to fix becomes a fix Ticket, which needs nothing from you: go on with `next`. When a repo waits for the user, bring it to them, one repo after the other:
+
+```
+show final <repo>
+```
+
+Tell them, in plain words:
+
+- where to read the diff: the file, and the git command
+- how large it is
+- what the Implementers decided alone
+- the notes, those beginning "For the user:" first, and the reviews that were accepted with a reason
+
+Then ask whether they approve it or want changes. Only when they have said that they approve, run it with the fingerprint that was shown. Claude Code asks them to confirm it:
+
+```
+approve final <repo> <fingerprint>
+```
+
+When they want changes, send the repo back with their words as they said them, in single quotes, and run `next`:
+
+```
+send-back <repo> '<their comments>'
+```
+
+Never approve or send back on your own judgement, and never add to their words. After a fix Ticket is merged, the repo waits for their approval again: show it anew.
+
+Done when `status` says that every changed repo is approved and the landing is next.

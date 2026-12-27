@@ -17,15 +17,17 @@ import {
   type Commands,
   type Failure,
   type Job,
+  type Session,
   type State,
   type Ticket,
 } from './state.ts';
 import * as workspace from './workspace.ts';
 import { labelsOf, plugin, reportsOf, reviewerPointers, sessionArgv, tabName, worktreeOf } from './sessions.ts';
 import * as herdr from './herdr.ts';
-import { diffIdBetween, impactsDue, impactWaitOf, unreadFor, writeImpactChecks } from './impact.ts';
+import { impactsDue, impactWaitOf, unreadFor, writeImpactChecks } from './impact.ts';
 import { concerns, raiseBlocker, unsettled, applyBlockers } from './blockers.ts';
-import { deliver, needOf, type Need } from './attention.ts';
+import { finalNameOf } from './places.ts';
+import { deliver, needOf, needOfFinal, type Need } from './attention.ts';
 import { arrive, carryOn, interruptPaused } from './pause.ts';
 import {
   atOnce,
@@ -55,6 +57,7 @@ import {
   type Due,
   type Standing,
 } from './lifecycle.ts';
+import { dueFinals, finalKey, finalLines, finalsDue } from './final.ts';
 
 export const listed = (lines: string[]) => lines.map((line) => `  ${line}`).join('\n');
 
@@ -134,7 +137,7 @@ function claim(state: State, { kind, ticket }: Due): void {
 type Action = (folder: string, name: string, skipped: Set<string>) => Promise<void>;
 
 /** Herdr shows the tab of a terminal a moment after it has started it. */
-async function tabShowing(terminal: string) {
+export async function tabShowing(terminal: string) {
   for (let tries = 0; tries < 20; tries++) {
     const tab = herdr.tabOf({ id: null, terminal });
     if (tab) return tab;
@@ -309,7 +312,51 @@ const openSession: Action = async (folder, name, skipped) => {
   if (paused) await arrive({ ...session, terminal, startedAt: new Date().toISOString() });
 };
 
-const firstMessageOf = (folder: string, name: string, role: AgentRole) => join(folder, 'sessions', `${name}-${role}.txt`);
+export const firstMessageOf = (folder: string, name: string, role: AgentRole) => join(folder, 'sessions', `${name}-${role}.txt`);
+
+/** A session that may have lost its first message. */
+interface Started {
+  /** The name of its worktree, and what its lines begin with. */
+  name: string;
+  said: string;
+  role: AgentRole;
+  agent: string;
+  session: Session;
+  need: () => Need | null;
+  /** The session as it is in a later state. */
+  of: (state: State) => Session;
+}
+
+function startedSessions({ tickets, finals }: State): Started[] {
+  return [
+    ...tickets.flatMap((ticket) =>
+      (Object.keys(ticket.sessions) as AgentRole[]).map((role) => ({
+        name: ticket.name,
+        said: ticket.name,
+        role,
+        agent: agentName[role],
+        session: ticket.sessions[role]!,
+        need: () => needOf(ticket, role),
+        of: (now: State) => ticketNamed(now, ticket.name).sessions[role]!,
+      })),
+    ),
+    ...finals.flatMap((entry) =>
+      entry.session
+        ? [
+            {
+              name: finalNameOf(entry.repo),
+              said: entry.repo,
+              role: 'reviewer' as const,
+              agent: 'its final Reviewer',
+              session: entry.session,
+              need: () => needOfFinal(entry),
+              of: (now: State) => now.finals.find((each) => each.repo === entry.repo)!.session!,
+            },
+          ]
+        : [],
+    ),
+  ];
+}
 
 /**
  * Sends each session that never got its first message the message again, once. It is claimed before it is sent, so that
@@ -318,30 +365,27 @@ const firstMessageOf = (folder: string, name: string, role: AgentRole) => join(f
 async function sendLost(folder: string): Promise<void> {
   const state = await readState(folder);
   if (state.paused) return;
-  for (const ticket of state.tickets) {
-    for (const role of Object.keys(ticket.sessions) as AgentRole[]) {
-      const { name } = ticket;
-      let need: Need | null = null;
-      try {
-        need = needOf(ticket, role);
-      } catch {
-        // "status" says that Herdr cannot be asked.
-      }
-      if (need?.kind !== 'lost' || ticket.sessions[role]!.resent) continue;
-      const mark = (resent: boolean) =>
-        updateState(folder, (now) => {
-          const session = ticketNamed(now, name).sessions[role]!;
-          if (Boolean(session.resent) === resent) return false;
-          Object.assign(session, { resent, ...(resent && { sentAt: new Date().toISOString() }) });
-          if (resent) log(now, `${name}: the first message of ${agentName[role]} is sent again`);
-          return true;
-        });
-      if (!(await mark(true))) continue;
-      const problem = deliver(ticket.sessions[role]!, () => readFileSync(firstMessageOf(folder, name, role), 'utf8'));
-      if (problem) await mark(false);
-      else justSent.add(name);
-      say(name, problem ? `the first message of ${agentName[role]} is not sent again, as ${problem}` : `${agentName[role]} never got its first message, which is sent again`);
+  for (const { name, said, role, agent, session, need: needs, of } of startedSessions(state)) {
+    let need: Need | null = null;
+    try {
+      need = needs();
+    } catch {
+      // "status" says that Herdr cannot be asked.
     }
+    if (need?.kind !== 'lost' || session.resent) continue;
+    const mark = (resent: boolean) =>
+      updateState(folder, (now) => {
+        const held = of(now);
+        if (Boolean(held.resent) === resent) return false;
+        Object.assign(held, { resent, ...(resent && { sentAt: new Date().toISOString() }) });
+        if (resent) log(now, `${said}: the first message of ${agent} is sent again`);
+        return true;
+      });
+    if (!(await mark(true))) continue;
+    const problem = deliver(session, () => readFileSync(firstMessageOf(folder, name, role), 'utf8'));
+    if (problem) await mark(false);
+    else justSent.add(name);
+    say(said, problem ? `the first message of ${agent} is not sent again, as ${problem}` : `${agent} never got its first message, which is sent again`);
   }
 }
 
@@ -503,7 +547,7 @@ const check: Action = async (folder, name) => {
     return;
   }
   const { failure, base, head } = await checkWithAndWithoutDeslop(folder, name);
-  const diff = failure ? '' : diffIdBetween(join(folder, ticketNamed(state, name).repo), base, head!);
+  const diff = failure ? '' : workspace.diffIdBetween(join(folder, ticketNamed(state, name).repo), base, head!);
   const outcome = await updateState(folder, (now) => {
     const ticket = ticketNamed(now, name);
     if (!marked(ticket, 'checks')) return null;
@@ -1026,7 +1070,7 @@ const merge: Action = async (folder, name) => {
  * Closes the tab of a session, which may be gone already. False, with the tab left open, when it holds a terminal that the
  * script did not start.
  */
-function closeTabOf(state: State, { tab: id, terminal }: { tab: string | null; terminal: string }): boolean {
+export function closeTabOf(state: State, { tab: id, terminal }: { tab: string | null; terminal: string }): boolean {
   const started = new Set(state.tickets.flatMap((ticket) => Object.values(ticket.sessions).map((each) => each.terminal)));
   started.add(terminal);
   const tab = herdr.tabOf({ id, terminal });
@@ -1140,7 +1184,8 @@ export async function next(given: string[]): Promise<number> {
     await updateState(folder, (state) => {
       state.nexts = state.nexts.filter((pid) => pid !== process.pid && isAlive(pid));
       // What is not due any more is news again when it comes back.
-      const still = new Set(dueNow(folder, state).map(nextKey));
+      const frozen = baselineProblems(folder, state).length > 0;
+      const still = new Set([...dueNow(folder, state).map(nextKey), ...finalsDue(folder, state, frozen, new Set()).map(finalKey)]);
       state.told = state.told.filter((key) => !key.startsWith('next ') || still.has(key));
     });
   }
@@ -1173,21 +1218,22 @@ async function doAllDue(folder: string): Promise<number> {
     for (;;) {
       let raised: Blocker[] = [];
       let orchestrator: string | null = null;
-      const found = await updateState(folder, (state) => {
+      const { found, finals } = await updateState(folder, (state) => {
         raised = raiseStuck(state);
         orchestrator = state.orchestrator;
         settle(state.tickets);
         const frozen = baselineProblems(folder, state).length > 0;
         const found = due(state.tickets, frozen, skipped, isAlive, waitsForImpact(state), Boolean(state.paused));
         found.forEach((each) => claim(state, each));
-        return found.map(({ kind, ticket }) => ({ kind, name: ticket.name }));
+        const finals = dueFinals(folder, state, frozen, skipped, justSent);
+        return { found: found.map(({ kind, ticket }) => ({ kind, name: ticket.name })), finals };
       });
       for (const { number, ticket } of raised) {
         say(ticket, `raised Blocker ${number}. Show it to the user: blocker ${number}`);
         tellOrchestrator(orchestrator, `${ticket}: the script raised Blocker ${number}. Run "next".`);
       }
-      for (const { kind, name } of found) {
-        const action: Promise<void> = perform(folder, kind, name, skipped).then((done) => {
+      for (const run of [...found.map(({ kind, name }) => () => perform(folder, kind, name, skipped)), ...finals]) {
+        const action: Promise<void> = run().then((done) => {
           failed ||= !done;
           underWay.delete(action);
         });
@@ -1376,5 +1422,6 @@ export function ticketReport(folder: string, state: State): string {
     report.push(...reviewLines(ticket).map((line) => indented(line, '    ')));
     if (ticket.report) report.push(`    choices made alone:\n${indented(ticket.report.choices, '      ')}`);
   }
+  report.push(...finalLines(folder, state, justSent));
   return report.join('\n');
 }

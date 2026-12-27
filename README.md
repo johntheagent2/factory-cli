@@ -115,6 +115,9 @@ It does nothing while `skills/` or `upstream/` have uncommitted changes, when an
 | `propose-amendment <number>` | Checks the draft, stops the Tickets it touches, and prints the difference and a fingerprint |
 | `approve amendment <number> <fingerprint> "<the answer>"` | Your approval of what was proposed. It commits the changed documents and settles the Blocker |
 | `reject-amendment <number>` | Drops the draft and leaves the Blocker open |
+| `show final <repo>` | Writes the whole diff of a changed repo to a file and says how to read it. See [Final diffs](#final-diffs) |
+| `approve final <repo> <fingerprint>` | Your approval of the diff that `show final` showed |
+| `send-back <repo> '<comments>'` | The Orchestrator's, with your words: makes a fix Ticket of them |
 | `start-over <ticket>` | Your decision to give up a Ticket's session and worktree and build it anew. Its work stays on a branch |
 | `guard <role> [<ticket>] --in <folder>` | The hook's: reads a tool call on its input and refuses what the role must not do |
 
@@ -187,8 +190,11 @@ A pause is of the whole Build and is no state of a Ticket: each keeps its state 
 - that `next` has something to do and no `next` runs, such as after a line that was lost
 - that a Ticket waits for an [Impact check](#impact-checks) and no `next` runs, once for each check id, not while the Build is paused or a document is not approved. A check that `next` has printed counts as told
 - that every Ticket is merged, or that the Build is paused
+- a final Reviewer that needs somebody, a repo that [waits for you](#final-diffs), again when an approval has lapsed, and that every changed repo is approved
 
-Each is told once. The state keeps what was told, and it is told again only after it was over and came back. A second `news` takes over from the first, which ends without a word. It takes the lock of the state only to write, and it types into no session.
+It goes on after the last merge, and has nothing left to wait for only when every changed repo is approved, or none changed.
+
+Each is told once. The state keeps what was told, and it is told again only after it was over and came back. A second `news` takes over from the first, which ends without a word. It takes the lock of the state only to write, and it types into no session. A look starts no git process unless a branch of a final diff has moved since the last one.
 
 ## Deslop
 
@@ -257,6 +263,18 @@ A Blocker that a plain answer cannot settle changes the Baseline. `answer` is re
 - **Tickets keep** their state, session, attempts and work, and get the new dependencies, Contracts and criteria. New Tickets are added, held if another open Blocker affects them. Each that waited goes on at build, told the answer and which documents changed.
 - **`start-over`** takes a paused or stopped Ticket, or one that had begun and waits to go on. All its work, uncommitted and untracked files included, is committed to `factory/<feature>/<ticket>-earlier-<n>`. Ignored files are not kept. The tabs of its Implementer, deslop and Reviewer are closed, what deslop did is forgotten, so that it is deslopped again after its next report, its review is forgotten, so that it gets a new Reviewer, and its worktree and branch removed, and are made anew from the integration branch when it goes on, with no attempts used. It keeps its state under open Blockers, and its first message holds their answers. It is refused, with nothing changed, when a tab cannot be closed.
 
+## Final diffs
+
+- **One review of each repo's whole diff.** Once every Ticket of the breakdown is merged and no Blocker is open, `next` starts a Reviewer for each repo that changed, at most three at once, and none while a document is not approved as it is. It runs in the worktree `worktrees/final_<repo>`, detached at the integration branch's head, in a tab `<repo> final review`, with `agents/reviewer.md` and the pinned `code-review`. It reads from where the integration branch left the main branch, and looks above all for Tickets that are right alone and wrong together. The integration branch is never checked out.
+- **It hands over once** with `report-review`, in the format of a first reading. It raises no Blocker, as there is no Ticket to pause: a Breaking Change or Default Change that the design does not list is a note beginning "For the user:". Its tab is closed by the next `next`. The review is not repeated.
+- **What must be fixed becomes one fix Ticket** for the repo, named `fix_<n>_<repo>`, which no Ticket of a breakdown can be. It is in the state only, its text is `reports/<fix Ticket>/ticket.md`, it declares no Contracts and depends on nothing, and it goes through the life of any Ticket.
+- **`show final <repo>`** writes the diff to `reports/final_<repo>/final.diff` and prints the file, the git command, the size, what each Implementer decided alone, the notes, the reviews that were accepted with a reason, and a fingerprint of the diff's content, without line numbers and object ids.
+- **`approve final <repo> <fingerprint>`** is your decision, so Claude Code asks you. It is refused while a Ticket or fix Ticket of the repo is not merged, while its review is not done, and when the diff is no longer as shown. The approval holds while the content of the diff is what you saw.
+- **`send-back <repo> '<comments>'`** makes a fix Ticket of your words and drops your approval of the repo. It is refused while a Ticket or fix Ticket of the repo is not merged.
+- **`status` and `next`** say of each changed repo whether it is being reviewed, being fixed, waits for you or is approved. A repo that did not change is not asked about. When all are approved, the landing is next.
+- **A final Reviewer's session** is judged, and its lost first message sent again once, as a Ticket's are.
+- **`pause`** interrupts a final Reviewer at work, which is asked to read again after `resume`. No final review starts meanwhile. A report from one that could not be interrupted is taken, and its fix Ticket waits. `show final`, `approve final` and `send-back` work while the Build is paused, and nothing follows until `resume`.
+
 ## A check that is ended
 
 The state names the process of the command that runs, and when it was started. **Interrupting `next`** with Ctrl+C or Ctrl+Break, or closing its window, ends that command with all it started. **A `next` that was killed** (Task Manager, `taskkill /F`, a `kill` from a program) cannot do that, as Windows lets no program catch it: the next `next` first ends what is left, then runs the checks again. A check that `pause` ends is run again after `resume`.
@@ -281,7 +299,7 @@ What the command line and the settings cannot do, unlike the factory: the sessio
 | Role | Refused |
 |---|---|
 | Every role | `turn-ended`, a push in any form (`git push`, `send-pack`, `subtree push`, an alias for it), any `gh`, naming `GIT_ALLOW_PROTOCOL` in a command, and changing the state file or its lock, by an edit or a shell command. Reading it is fine |
-| Every role but the Orchestrator | The decisions (`approve`, `confirm-repo`, `answer`, `start-over`), `init`, `open`, `build`, `next`, `pause`, `resume`, `news`, `draft-amendment`, `propose-amendment`, `reject-amendment`, worktree tools and `RemoteTrigger`. While the Ticket is paused or stopped: every tool but `Read`, `Glob` and `Grep` |
+| Every role but the Orchestrator | The decisions (`approve`, `confirm-repo`, `answer`, `start-over`), `init`, `open`, `build`, `next`, `pause`, `resume`, `news`, `draft-amendment`, `propose-amendment`, `reject-amendment`, `send-back`, worktree tools and `RemoteTrigger`. While the Ticket is paused or stopped: every tool but `Read`, `Glob` and `Grep` |
 | Every role but `deslop` | `deslop-done` |
 | Every role but `reviewer` | `report-review` |
 | Every role but `orchestrator` | `accept-review`, `escalate-review`, `impact` |
@@ -345,8 +363,8 @@ The breakdown is refused for a line that cannot be read, a cycle, a name that is
 ├── docs/                the documents
 ├── <repo>/              a clone, on its main branch
 ├── drafts/              the Amendments that are being drafted
-├── worktrees/           the worktrees of the Tickets
-├── reports/             the report folder of each Ticket
+├── worktrees/           the worktrees of the Tickets and of the final reviews
+├── reports/             the report folder of each Ticket and final review, with the text of each fix Ticket
 └── sessions/            the settings and instructions of each agent's session
 ```
 

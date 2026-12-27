@@ -37,7 +37,7 @@ describe('the Build from start to merge', () => {
     expect(second).toContain('01-say-hello: merged');
     expect(stateOf(folder).tickets[0]).toMatchObject({ state: 'merged', step: null });
     expect(checksOf(folder)).toEqual(['01-say-hello']);
-    expect(fake.tabs().map((each) => each.id)).toEqual(['tb-user']);
+    expect(fake.tabs().map((each) => each.name)).toEqual(['1', 'web final review']);
     expect(existsSync(worktree)).toBe(true);
     expect(await run('status')).toContain('The greeting is lowercase.');
   });
