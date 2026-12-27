@@ -6,7 +6,7 @@
 
 **Blocked by:** 02 (Set up a Feature with init)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] The plugin has pinned copies of the skills for the interview, the domain documents, research and the Spec, and each calls the pinned copy of another and not the user's
 - [ ] A file lists each skill's source, version, licence and what was changed. The licences are included

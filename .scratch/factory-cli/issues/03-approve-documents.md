@@ -8,7 +8,7 @@ The Ticket reader and the Contract rules come from the factory. Their test cases
 
 **Blocked by:** 01 (Try the six assumptions for real), 02 (Set up a Feature with init)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] After init a tab is open in the Feature folder, in which the "ask" rule covers every command that stands for a decision of the user
 - [ ] Approving commits exactly the document that was shown, and records that commit
