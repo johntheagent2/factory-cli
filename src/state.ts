@@ -221,7 +221,20 @@ export interface FinalReview {
   read: { at: string; head: string } | null;
   notes: { title: string; text: string }[];
   /** The user's approval, which holds while the diff has this fingerprint. */
-  approval: { commit: string; fingerprint: string; at: string } | null;
+  /** `mergedIn` is set when "catch-up" changed the diff: the commit of the main branch that it merged. */
+  approval: { commit: string; fingerprint: string; at: string; mergedIn?: string } | null;
+}
+
+/** What became of a repo after its final diff was approved. */
+export interface Landing {
+  repo: string;
+  /** The commit of the main branch that the integration branch took in at the last "catch-up", or null. */
+  caughtUp: string | null;
+  /** Recorded before a push, which may be cut off after it has arrived. */
+  pushing: { branch: string; commit: string } | null;
+  pushed: { branch: string; commit: string; at: string } | null;
+  /** The commit of the Feature folder that holds the PR text of what was pushed, or null. */
+  text: string | null;
 }
 
 /**
@@ -289,6 +302,9 @@ export interface State {
   tickets: Ticket[];
   blockers: Blocker[];
   finals: FinalReview[];
+  landings: Landing[];
+  /** The process that is running "catch-up", while one is, with the command of a repo that it runs. */
+  catchingUp: { pid: number; command?: Running; cut?: boolean } | null;
   feature: string;
   repos: Repo[];
   /** The process that is running the commands of the repos, while one is. */

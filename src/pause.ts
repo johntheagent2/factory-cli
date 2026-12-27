@@ -133,6 +133,10 @@ export async function pause(given: string[]): Promise<number> {
     state.paused = { at: new Date().toISOString() };
     const commands: Running[] = [];
     const names: string[] = [];
+    if (state.catchingUp) {
+      state.catchingUp.cut = true;
+      if (state.catchingUp.command) commands.push(state.catchingUp.command);
+    }
     for (const ticket of state.tickets) {
       const { job } = ticket;
       if (job?.kind === 'checks') {

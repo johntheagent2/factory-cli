@@ -69,7 +69,7 @@ function finalDiff(folder: string, state: State, name: string) {
 }
 
 /** The repos that may change and whose integration branch differs from where it left the main branch. */
-const changedRepos = (folder: string, state: State) =>
+export const changedRepos = (folder: string, state: State) =>
   state.repos.filter((repo) => repo.role === 'change' && finalDiff(folder, state, repo.name).content.length > 0).map((repo) => repo.name);
 
 /**
@@ -84,7 +84,7 @@ export function approvalHolds(folder: string, state: State, repo: string): boole
 /* Fix Tickets */
 
 /** The Tickets of the repo that are not merged, fix Tickets among them. */
-const unmerged = (state: State, repo: string) => state.tickets.filter((ticket) => ticket.repo === repo && ticket.state !== 'merged');
+export const unmerged = (state: State, repo: string) => state.tickets.filter((ticket) => ticket.repo === repo && ticket.state !== 'merged');
 
 /**
  * Adds a fix Ticket for the repo, which declares nothing and depends on nothing, and goes through the life of any
@@ -483,7 +483,9 @@ function standingLine(folder: string, state: State, repo: string): string {
   const entry = state.finals.find((each) => each.repo === repo);
   if (!entry?.read) return entry?.session ? 'being reviewed' : 'being reviewed, which has not started';
   if (approvalHolds(folder, state, repo)) return `approved, as of commit ${entry.approval!.commit.slice(0, 10)}`;
-  const lapsed = entry.approval ? ', as the diff changed since you approved it' : '';
+  const mergedIn = entry.approval?.mergedIn;
+  const when = mergedIn ? `, when the main branch was merged in, at ${mergedIn.slice(0, 10)}` : '';
+  const lapsed = entry.approval ? `, as the diff changed since you approved it${when}` : '';
   return `waits for you${lapsed}: show final ${repo}`;
 }
 
@@ -491,7 +493,8 @@ function standingLine(folder: string, state: State, repo: string): string {
 export function finalLines(folder: string, state: State, justSent: Set<string>): string[] {
   if (state.finals.length === 0 && !state.tickets.every((ticket) => ticket.state === 'merged')) return [];
   const changed = changedRepos(folder, state);
-  if (changed.length === 0) return ['Final diffs: no repo has changed.'];
+  // A PR that is merged leaves no diff behind, and the landing says what became of it.
+  if (changed.length === 0) return state.landings.some((each) => each.pushed) ? [] : ['Final diffs: no repo has changed.'];
   const lines = changed.flatMap((repo) => {
     const entry = state.finals.find((each) => each.repo === repo);
     const session = entry?.session;
@@ -507,8 +510,7 @@ export function finalLines(folder: string, state: State, justSent: Set<string>):
       ...(problem ? [`    session: ${problem}`] : []),
     ];
   });
-  const approved = changed.every((repo) => isApproved(folder, state, repo));
-  return ['Final diffs:', ...lines, ...(approved ? ['Every changed repo is approved. The landing is next.'] : [])];
+  return ['Final diffs:', ...lines];
 }
 
 const isApproved = (folder: string, state: State, repo: string) => unmerged(state, repo).length === 0 && approvalHolds(folder, state, repo);

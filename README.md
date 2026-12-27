@@ -16,9 +16,9 @@ To try it in one session: `claude --plugin-dir <this folder>`.
 | `/factory:design` | From the approved Spec, writes the design to `docs/design.md` with its diagrams, has it reviewed, runs it through `humanizer` and shows it to the script |
 | `/factory:to-tickets` | From the approved design, writes the Tickets to `docs/issues/`, one repo each, has the script check them and has them reviewed |
 | `/factory:goldfish [spec \| design \| breakdown]` | Has a document reviewed by agents that never saw the conversation, and shows you what was done with each finding |
-| `/factory:build` | Makes your session the Orchestrator: it starts the Build, keeps it going, pauses it when you say so and tells you what waits for you |
+| `/factory:build` | Makes your session the Orchestrator: it starts the Build, keeps it going, pauses it when you say so, tells you what waits for you and lands what you approved |
 
-All but `init` are typed in the Feature folder. `grill-with-docs` runs on `/factory:grilling` and `/factory:domain-modeling`, and `/factory:research` reads up on a question and keeps its notes in `docs/research/`. A Reviewer uses `/factory:code-review`. `design` uses `/factory:codebase-design`, `/factory:archify` for the diagrams and `/factory:humanizer`.
+All but `init` are typed in the Feature folder. `grill-with-docs` runs on `/factory:grilling` and `/factory:domain-modeling`, and `/factory:research` reads up on a question and keeps its notes in `docs/research/`. A Reviewer uses `/factory:code-review`. `design` uses `/factory:codebase-design`, `/factory:archify` for the diagrams and `/factory:humanizer`. The PR texts are written with `/factory:pr` and `/factory:humanizer`.
 
 ## Design and Tickets
 
@@ -119,6 +119,9 @@ It does nothing while `skills/` or `upstream/` have uncommitted changes, when an
 | `approve final <repo> <fingerprint>` | Your approval of the diff that `show final` showed |
 | `send-back <repo> '<comments>'` | The Orchestrator's, with your words: makes a fix Ticket of them |
 | `start-over <ticket>` | Your decision to give up a Ticket's session and worktree and build it anew. Its work stays on a branch |
+| `catch-up` | The Orchestrator's: takes the main branch of each changed repo in. See [Landing](#landing) |
+| `land <repo> <branch>` | Your decision: pushes the approved commit of the repo to a new branch of its remote |
+| `save-pr <repo>` | The Orchestrator's: commits `docs/pr/<repo>.md`, the text for the PR, to the Feature's documents |
 | `guard <role> [<ticket>] --in <folder>` | The hook's: reads a tool call on its input and refuses what the role must not do |
 
 `confirm-repo` and `prove` can be run again at any time before the Build. Once it has started they are refused.
@@ -271,9 +274,20 @@ A Blocker that a plain answer cannot settle changes the Baseline. `answer` is re
 - **`show final <repo>`** writes the diff to `reports/final_<repo>/final.diff` and prints the file, the git command, the size, what each Implementer decided alone, the notes, the reviews that were accepted with a reason, and a fingerprint of the diff's content, without line numbers and object ids.
 - **`approve final <repo> <fingerprint>`** is your decision, so Claude Code asks you. It is refused while a Ticket or fix Ticket of the repo is not merged, while its review is not done, and when the diff is no longer as shown. The approval holds while the content of the diff is what you saw.
 - **`send-back <repo> '<comments>'`** makes a fix Ticket of your words and drops your approval of the repo. It is refused while a Ticket or fix Ticket of the repo is not merged.
-- **`status` and `next`** say of each changed repo whether it is being reviewed, being fixed, waits for you or is approved. A repo that did not change is not asked about. When all are approved, the landing is next.
+- **`status` and `next`** say of each changed repo whether it is being reviewed, being fixed, waits for you or is approved. A repo that did not change is not asked about. When all are approved, the [landing](#landing) is next.
 - **A final Reviewer's session** is judged, and its lost first message sent again once, as a Ticket's are.
 - **`pause`** interrupts a final Reviewer at work, which is asked to read again after `resume`. No final review starts meanwhile. A report from one that could not be interrupted is taken, and its fix Ticket waits. `show final`, `approve final` and `send-back` work while the Build is paused, and nothing follows until `resume`.
+
+## Landing
+
+Once every changed repo is approved: `catch-up`, then `land` for each repo, then the PR texts. `next` and `status` say which is next. All three are refused while the Build is paused, a Ticket is not merged, a Blocker is open, a document is not approved as it is, or a changed repo is neither approved as it is nor pushed.
+
+- **`catch-up`** fetches the main branch of each changed repo that is not pushed. Where it has commits that the integration branch lacks, it is merged in the worktree `worktrees/final_<repo>`, detached, and install, typecheck and test run there. Only when they pass does the integration branch move, from the commit it was at. Your checkouts and the integration branch are never checked out. When the content of the diff is the same afterwards, your approval stands. Otherwise the repo waits for you again, and `status` says why. One runs at a time, and `pause` ends its checks and leaves everything as it was.
+- **A conflict or a failed check** makes a fix Ticket that names the commit of the main branch to merge, with the files in conflict or the end of the output. The integration branch stays. Run `catch-up` again after the fix Ticket is merged.
+- **`land <repo> <branch>`** is your decision, so Claude Code asks you, and you confirm the name of the branch. It fetches first. It refuses when `catch-up` has not run for every changed repo or the main branch moved since, when the name is no branch name or is the main branch, and when the remote has a branch of that name, whatever its case. It pushes `<commit>:refs/heads/<branch>` and nothing else (no tags, no submodules), never forced, and your hooks run. Afterwards it asks the remote what the branch holds.
+- **A push that fails or is cut off** can be run again. With the same name, a branch that holds exactly the approved commit counts as pushed, as the state says that a push to it had begun. Another name starts anew. What git says is shown without the user, password or query of a URL.
+- **The PR text** is written by the Orchestrator to `docs/pr/<repo>.md` and saved with `save-pr <repo>`, once every changed repo is pushed. When several repos land, each text says which PR comes first and why.
+- **At the end** `next` and `status` say for each repo its branch, its commit and where its PR text is. You open and merge the PRs, and can delete the Feature folder once they are merged. The script never opens or merges a PR and never pushes to the main branch.
 
 ## A check that is ended
 
@@ -299,7 +313,7 @@ What the command line and the settings cannot do, unlike the factory: the sessio
 | Role | Refused |
 |---|---|
 | Every role | `turn-ended`, a push in any form (`git push`, `send-pack`, `subtree push`, an alias for it), any `gh`, naming `GIT_ALLOW_PROTOCOL` in a command, and changing the state file or its lock, by an edit or a shell command. Reading it is fine |
-| Every role but the Orchestrator | The decisions (`approve`, `confirm-repo`, `answer`, `start-over`), `init`, `open`, `build`, `next`, `pause`, `resume`, `news`, `draft-amendment`, `propose-amendment`, `reject-amendment`, `send-back`, worktree tools and `RemoteTrigger`. While the Ticket is paused or stopped: every tool but `Read`, `Glob` and `Grep` |
+| Every role but the Orchestrator | The decisions (`approve`, `confirm-repo`, `answer`, `start-over`, `land`), `catch-up`, `save-pr`, `init`, `open`, `build`, `next`, `pause`, `resume`, `news`, `draft-amendment`, `propose-amendment`, `reject-amendment`, `send-back`, worktree tools and `RemoteTrigger`. While the Ticket is paused or stopped: every tool but `Read`, `Glob` and `Grep` |
 | Every role but `deslop` | `deslop-done` |
 | Every role but `reviewer` | `report-review` |
 | Every role but `orchestrator` | `accept-review`, `escalate-review`, `impact` |
@@ -317,7 +331,7 @@ The Orchestrator's decisions stay under the "ask" rule: the guard says nothing a
 
 ## Your decisions
 
-`approve`, `confirm-repo`, `answer` and `start-over` are your decisions. `init` writes "ask" rules for them into `.claude/settings.json` of the Feature folder, for Bash and PowerShell, so that Claude Code asks you in every permission mode, also when the command is part of a longer line or its name is quoted. The rules hold in sessions started in the Feature folder, such as the tab `open` makes, and in no other.
+`approve`, `confirm-repo`, `answer`, `start-over` and `land` are your decisions. `init` writes "ask" rules for them into `.claude/settings.json` of the Feature folder, for Bash and PowerShell, so that Claude Code asks you in every permission mode, also when the command is part of a longer line or its name is quoted. The rules hold in sessions started in the Feature folder, such as the tab `open` makes, and in no other.
 
 ## Approvals
 
