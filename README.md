@@ -122,7 +122,7 @@ A Ticket is `waiting` for its dependencies, `ready`, `running` or `merged`. Whil
 | Step | What happens |
 |---|---|
 | build | `next` makes the worktree `worktrees/<ticket>` on the branch `factory/<name>/<ticket>`, from the integration branch, and opens a tab with an Implementer in it. It builds and runs `report-done` |
-| checks | `next` merges the integration branch into the Ticket's branch, in its worktree, and runs install, typecheck and test there |
+| checks | `next` merges the integration branch into the Ticket's branch, in its worktree, and runs install, typecheck and test there. What fails goes back to the Implementer, and the Ticket to build |
 | merge | `next` puts a merge commit on the integration branch, without checking it out, if that branch is still the commit the checks ran on. Otherwise the checks run again. Then it closes the tab. The worktree stays |
 
 - **A Ticket starts when every Ticket it depends on is merged**, also one of another repo. The Implementer is told that repo's clone and integration branch, and reads there with `git show <branch>:<file>` and `git grep <text> <branch>`, as the clone has its main branch checked out.
@@ -130,13 +130,27 @@ A Ticket is `waiting` for its dependencies, `ready`, `running` or `merged`. Whil
 - **`next` does what is due at the same time**: while one Ticket's checks run, it fills a free place and merges another. It ends when nothing is due and nothing of its own runs. Each line it prints names its Ticket. After an unexpected error in one Ticket's action it goes on with the others, and exits non-zero.
 - **Each repo takes one merge at a time**, also between two `next`. Tickets of different repos merge at the same time.
 - **A conflict leaves both branches as they were.** `status` names the Ticket and the files.
-- **A failure stops the Ticket where it is.** Failed checks, a conflict or a worktree with uncommitted changes are shown with their output, `next` leaves the Ticket alone, and it keeps its place. No command sends it back to the Implementer yet.
+- **A failure goes back to the Implementer**, into the session it has: a command that failed, a conflict, or a worktree with changes that are not committed. The Ticket goes back to build, and after the next `report-done` the checks run again. See [Fix attempts](#fix-attempts).
 - **While a document is not approved as it is**, nothing starts or merges, and `next` says why.
 - **`next` can be run at any time.** With nothing new it changes nothing, and two at once do not do the same thing twice: the second leaves what the first has in hand, says so, and does what is in nobody's hands. They also add worktrees to a clone one after the other. A command that was ended is done again, or recognised as done. A check holds no lock, and its result moves nothing on if the Ticket or its branch moved meanwhile.
 - **`report-done` refuses** work that is not committed, a branch without a commit of its own, a file outside the report folder `reports/<ticket>/`, and a report without the section `## Choices made alone`, which may say "None". After a report the script sends the Orchestrator one line. The report counts also when that fails.
 - **The Orchestrator** is the Herdr terminal that last ran `build` or `next`. Tabs open in its space.
 - **A tab is closed** after the merge, only if the script opened it and every terminal in it was started by the script.
 - **`status` and `next` name a session** that is at a prompt, has failed, has ended, or finished its turn without a report. The first time, Claude Code asks in the tab whether to trust the clone. The script never answers it.
+
+## Fix attempts
+
+- **A Ticket has three**, over checks and conflicts together. The count is in the state, so a new Orchestrator goes on with it. Only a failure that was sent takes one: a check that was cut short, or that ran again because the integration branch moved, takes none unless it fails.
+- **The failure after the third is not sent.** The Ticket stays at checks and keeps its place, and `next` and `status` say that it waits for a judgement. So does a worktree that is not on the Ticket's branch, which is never sent. No command moves such a Ticket on yet.
+- **The message** says that it is from the factory's script, which attempt it is, the command and the last 20 lines of its output (or the files in conflict and the branch to merge, or the files that are not committed), and where the kept output is: `reports/<ticket>/failure-<n>.txt`, with the last 4000 characters.
+- **A failure that cannot be sent is kept** and takes no attempt: Herdr refused, or the session has ended or is at a prompt. `next` says why, and a later `next` tries again. An ended session is not opened again yet.
+- A `next` that is ended while it sends, sends again. A `report-done` that arrives first counts as the answer to it.
+
+## A check that is ended
+
+The state names the process of the command that runs, and when it was started. **Interrupting `next`** with Ctrl+C or Ctrl+Break, or closing its window, ends that command with all it started. **A `next` that was killed** (Task Manager, `taskkill /F`, a `kill` from a program) cannot do that, as Windows lets no program catch it: the next `next` first ends what is left, then runs the checks again.
+
+A process is out of reach when the one that started it had ended already, such as a server that a command starts through a script that exits. Finding processes uses PowerShell, and only when a check is ended.
 
 ## The sessions of Implementers
 

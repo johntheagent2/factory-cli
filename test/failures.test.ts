@@ -32,23 +32,22 @@ const until = async (holds: () => boolean) => {
 };
 
 describe('a Ticket whose checks fail', () => {
-  it('stays at its Step with the output, is left alone and keeps its place', async () => {
+  it('goes back to the build Step, merges nothing and keeps its place', async () => {
     const four = { '01-say-hello': {}, '02-wave': {}, '03-nod': {}, '04-bow': {} };
     const { folder, clone, run, fake } = await reported('broken', '', four);
     const before = git(clone, 'rev-parse', integration);
 
     const output = await run('next');
 
-    expect(output).toContain('01-say-hello: running, step checks');
-    expect(output).toContain('"node check.js" exited 1');
-    expect(output).toContain('the check says no');
+    expect(output).toContain('01-say-hello: running, step build');
+    expect(output).toContain('sent back: "node check.js" exited 1');
     expect(output).toContain('04-bow: ready');
     expect(output).toContain('Places taken: 3 of 3');
     expect(git(clone, 'rev-parse', integration)).toBe(before);
     await run('next');
     expect(checksOf(folder)).toEqual(['01-say-hello']);
     expect(fake.terminals()).toHaveLength(3);
-    expect(await run('status')).toContain('the check says no');
+    expect(await run('status')).toContain('fix attempts: 1 of 3');
   });
 });
 
@@ -61,7 +60,7 @@ describe('the merge', () => {
     const output = await run('next');
 
     expect(output).toContain('conflicts');
-    expect(output).toContain('hello.txt');
+    expect(output).toContain('01-say-hello: running, step build');
     expect([git(clone, 'rev-parse', integration), git(implementer.worktree, 'rev-parse', 'HEAD')]).toEqual(before);
     expect(git(implementer.worktree, 'status', '--porcelain')).toBe('');
     expect(checksOf(folder)).toEqual([]);

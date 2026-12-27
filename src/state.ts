@@ -61,10 +61,29 @@ export interface Session {
   closed: boolean;
 }
 
+/** The process of a command of a repo that is running, and the times between which it was started. */
+export interface Running {
+  pid: number;
+  /** Milliseconds since 1970. They tell it from a later process with the same number. */
+  from: number;
+  to: number;
+}
+
 /** A command of the script doing something for a Ticket that another must not do at the same time. */
 export interface Job {
-  kind: 'open' | 'checks' | 'merge' | 'close';
+  kind: 'open' | 'checks' | 'send' | 'merge' | 'close';
   pid: number;
+  /** While the checks run: the command of the repo that runs now. It outlives the script when that is ended. */
+  command?: Running;
+}
+
+/** Why a Ticket stays at its Step, or was sent back. */
+export interface Failure {
+  /** A "worktree" that is not on the Ticket's branch is not sent to the Implementer. */
+  kind: 'command' | 'conflict' | 'uncommitted' | 'worktree';
+  reason: string;
+  /** The end of what the command printed, or the files in question. */
+  output: string;
 }
 
 /** A Ticket of the approved breakdown, and where its Build stands. */
@@ -82,8 +101,12 @@ export interface Ticket {
   sessions: { implementer?: Session };
   /** What the Implementer handed over. */
   report: { path: string; choices: string; at: string } | null;
-  /** Why the Ticket stays at its Step until somebody does something about it. */
-  failure: { reason: string; output: string } | null;
+  /** What failed, until it is sent to the Implementer. It stays when it is not to be sent. */
+  failure: Failure | null;
+  /** How many fix attempts it has had, which is how many failures were sent to its Implementer. */
+  attempts: number;
+  /** The reason of the failure the Implementer was sent, until its next report. */
+  sentBack: string | null;
   /** The commit whose checks passed, and the commit of the integration branch that is merged into it. */
   checked: { base: string; commit: string } | null;
   /** Which commit goes on top of which, recorded before the merge. */

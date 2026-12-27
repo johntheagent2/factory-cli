@@ -127,8 +127,9 @@ describe('Tickets of one repo', () => {
     expect(git(clone, 'show', 'factory/greeting/02-b:same.txt')).toBe('02-b');
     expect(git(join(folder, 'worktrees/02-b'), 'status', '--porcelain')).toBe('');
     const status = await run('status');
-    expect(status).toContain('02-b: running, step checks');
-    expect(status).toMatch(/02-b[\s\S]*conflicts\r?\n {6}same\.txt/);
+    expect(status).toContain('02-b: running, step build');
+    expect(status).toMatch(/02-b: running[\s\S]*sent back: merging [^\n]* conflicts/);
+    expect(fake.calls().some((call) => call[1] === 'send' && call[3]!.includes('same.txt'))).toBe(true);
   });
 });
 
