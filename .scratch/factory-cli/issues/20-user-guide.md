@@ -1,4 +1,4 @@
-# 20: Write the user guide
+# 20: Install the plugin for good, and write the user guide
 
 **Spec:** `../spec.md`: The whole Spec
 
@@ -6,11 +6,18 @@
 
 Its examples come from the real run in Ticket 19.
 
+The plugin can also be installed once for the user, as the spec says. Until now it only loads with `--plugin-dir`, for one session at a time. For that this repo becomes a marketplace of its own, with a `.claude-plugin/marketplace.json`.
+
 **Blocked by:** 19 (Real run on two sample repos with a broken Contract)
 
 **Status:** ready-for-agent
 
 - [ ] Prerequisites: Windows, Herdr, Node, git, Claude Code, and repos with a remote and a test command
+- [ ] The plugin is installed from this repo with Claude Code's own plugin commands, and its skills are then there in every new session without `--plugin-dir`
+- [ ] After `npm run update-skills` or another change in this repo, the guide's way of updating brings it into the installed plugin
+- [ ] Installing, updating and removing were tried in a throwaway Claude configuration. The user's own is changed only by the user
+- [ ] A session outside a Feature folder gets the plugin's skills, and none of its hooks and rules
+- [ ] The agents' sessions, which the script starts with `--plugin-dir`, have the plugin once and not twice when it is also installed
 - [ ] How to install the plugin, and how to see that it works. It says that no other skills or plugins are needed
 - [ ] Every step in order from `/factory:init` to the pull request, each with what to type, what appears, and what the user is asked to approve
 - [ ] How to answer a Blocker, and what approving an Amendment does
@@ -19,3 +26,7 @@ Its examples come from the real run in Ticket 19.
 - [ ] What it does not do, including no security review, and that the hooks are not a security boundary
 - [ ] Every command and message in it was compared with what the script really prints
 - [ ] It is run through the pinned `humanizer`, and the README links to it
+
+## Comments
+
+2026-12-27: Installing the plugin was added here with the user's agreement. No Ticket had it.
