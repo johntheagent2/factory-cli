@@ -34,6 +34,9 @@ const sentTo = (fake: Herdr, terminal: string) =>
 
 const interrupted = (fake: Herdr) => fake.calls().filter((call) => call[1] === 'interrupt').map((call) => call[2]);
 
+const firstMessageOf = (fake: Herdr, name: string) =>
+  fake.terminals().find((each) => each.labels['factory.ticket'] === name)!.argv.at(-1)!;
+
 async function report(folder: string, fake: Herdr, ...names: string[]) {
   for (const name of names) {
     const implementer = builder(folder, name, fake);
@@ -55,9 +58,15 @@ const hook = (folder: string, name: string, tool: string, input: unknown = {}) =
   );
 
 describe('raising a Blocker', () => {
+  /** "01-a" raises it, "02-b" uses the Contract and is not started, "03-c" uses it and runs, "04-d" has no part in it. */
+  async function underWay() {
+    const setup = await build({ '01-a': {}, '02-b': { ...uses, ...after('01') }, '03-c': uses, '04-d': {} });
+    await setup.run('next');
+    return setup;
+  }
+
   it('pauses its Ticket, stops the one that uses the Contract, lets the rest carry on, and nothing goes on before the answer', async () => {
-    const { folder, fake, run } = await build({ '01-a': {}, '02-b': { ...uses, ...after('01') }, '03-c': uses, '04-d': {} });
-    await run('next');
+    const { folder, fake, run } = await underWay();
 
     const said = await builder(folder, '01-a', fake).raise({ inQuestion: ['GREETING '] });
 
@@ -110,6 +119,11 @@ describe('raising a Blocker', () => {
     expect(statesOf(folder)).toEqual({ '01-a': 'paused', '02-b': 'held', '03-c': 'stopped', '04-d': 'merged' });
     expect(fake.calls().filter((call) => call[1] === 'run')).toHaveLength(3);
     for (const name of ['01-a', '03-c']) expect(sentTo(fake, terminalOf(folder, name))).toEqual([]);
+  });
+
+  it('is gone on from after the answer, in the sessions there are, and each is told it once', async () => {
+    const { folder, fake, run } = await underWay();
+    await builder(folder, '01-a', fake).raise({ inQuestion: ['Greeting'] });
 
     await run('answer', '1', 'Keep it casual');
     expect(statesOf(folder)).toMatchObject({ '01-a': 'ready', '02-b': 'waiting', '03-c': 'ready' });
@@ -130,6 +144,15 @@ describe('raising a Blocker', () => {
     await report(folder, fake, '01-a', '03-c');
     await run('next');
     expect(statesOf(folder)).toMatchObject({ '01-a': 'merged', '02-b': 'running', '03-c': 'merged' });
+    // It was Held, and reads the documents that raised the question, so it is told the answer as it starts.
+    const first = firstMessageOf(fake, '02-b');
+    expect(first).toContain('Before you started, this was settled:');
+    expect(first).toContain('The greeting cannot be formal.');
+    expect(first).toContain("The user's answer: Keep it casual");
+    expect(first).not.toContain('You were stopped');
+    expect(firstMessageOf(fake, '04-d')).not.toContain('Before you started');
+    expect(ticketOf(folder, '02-b').untold).toEqual([]);
+    expect(sentTo(fake, terminalOf(folder, '02-b'))).toEqual([]);
   });
 
   it('affects dependents at any depth, through merged Tickets, and Holds those not started', async () => {
@@ -293,6 +316,32 @@ describe('several Blockers', () => {
     const [message] = sentTo(fake, terminalOf(folder, '03-c'));
     expect(message).toContain('First answer');
     expect(message).toContain('Second answer');
+  });
+
+  it('are all told to a Ticket that was Held, when it starts', async () => {
+    const { folder, fake, run } = await build({
+      '01-a': {},
+      '02-b': {},
+      '03-c': { Uses: 'Greeting, Farewell', ...after('04') },
+      '04-d': {},
+    });
+    await run('next');
+    await builder(folder, '01-a', fake).raise({ problem: 'Greeting is wrong.', inQuestion: ['Greeting'] });
+    await builder(folder, '02-b', fake).raise({ problem: 'Farewell is wrong.', inQuestion: ['Farewell'] });
+    await run('answer', '1', 'First answer');
+    expect(statesOf(folder)['03-c']).toBe('held');
+    await run('answer', '2', 'Second answer');
+    await report(folder, fake, '04-d');
+
+    // Merges 04-d, on which it depends. No tab can be opened for it yet.
+    fake.answer('hc run', { code: 1, output: 'not now' });
+    await run('next');
+    expect(await run('status')).toMatch(/03-c: ready\r?\n {4}waits for: "next", to start it/);
+    fake.answer('hc run', undefined);
+    await run('next');
+
+    const first = firstMessageOf(fake, '03-c');
+    for (const part of ['Greeting is wrong.', 'First answer', 'Farewell is wrong.', 'Second answer']) expect(first).toContain(part);
   });
 
   it('stop a Paused Ticket that another affects when its own is answered', async () => {
@@ -466,7 +515,9 @@ describe('a Ticket stopped before its session started', () => {
     await run('next');
     const session = fake.terminals().find((each) => each.labels['factory.ticket'] === '02-b')!;
     expect(session.argv.at(-1)).toContain('You are the Implementer of the Ticket 02-b');
+    expect(session.argv.at(-1)).toContain('Before you started, this was settled:');
     expect(session.argv.at(-1)).toContain("The user's answer: Keep it casual");
+    expect(session.argv.at(-1)).not.toContain('You were stopped');
     expect(ticketOf(folder, '02-b')).toMatchObject({ state: 'running', step: 'build', untold: [] });
     expect(sentTo(fake, session.address)).toEqual([]);
   });

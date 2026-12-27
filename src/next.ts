@@ -145,7 +145,7 @@ const openSession: Action = async (folder, name, skipped) => {
       const argv = implementerArgv(folder, now, current, session.id);
       if (current.untold.length > 0) {
         told = current.untold;
-        argv[argv.length - 1] += `\n\n${answersFor(folder, now, current).join('\n')}`;
+        argv[argv.length - 1] += `\n\n${settledBefore(now, current).join('\n')}`;
       }
       const labels = {
         'herdr.space': space,
@@ -357,13 +357,11 @@ const send: Action = async (folder, name, skipped) => {
   );
 };
 
-/** What an Implementer is told of the Blockers that stopped it, once they are all settled. */
-function answersFor(folder: string, state: State, ticket: Ticket): string[] {
-  const script = join(plugin, 'src/factory.ts');
-  const told = state.blockers.filter((blocker) => ticket.untold.includes(blocker.number));
-  return [
-    `The factory's script, about your Ticket ${ticket.name}: go on. You were stopped by what is settled now.`,
-    ...told.flatMap((blocker) => [
+/** The Blockers that kept the Ticket waiting and whose answers it has not been told, each with its answer. */
+function settledFor(state: State, ticket: Ticket): string[] {
+  return state.blockers
+    .filter((blocker) => ticket.untold.includes(blocker.number))
+    .flatMap((blocker) => [
       '',
       `Blocker ${blocker.number}, raised by ${blocker.ticket === ticket.name ? 'you' : blocker.ticket}.`,
       `The problem: ${blocker.problem}`,
@@ -372,7 +370,23 @@ function answersFor(folder: string, state: State, ticket: Ticket): string[] {
         ? ['What failed last:', ...blocker.evidence.split(/\r?\n/).slice(-linesSent)]
         : []),
       `The user's answer: ${blocker.settled!.answer}`,
-    ]),
+    ]);
+}
+
+/** What goes into the first message of a session, for a Ticket that waited for Blockers before it had one. */
+const settledBefore = (state: State, ticket: Ticket) => [
+  'Before you started, this was settled:',
+  ...settledFor(state, ticket),
+  '',
+  'The Spec, the design and the Tickets are unchanged, so hold what you build against the answer.',
+];
+
+/** What an Implementer that was stopped is sent, once all the Blockers that stopped it are settled. */
+function goOn(folder: string, state: State, ticket: Ticket): string[] {
+  const script = join(plugin, 'src/factory.ts');
+  return [
+    `The factory's script, about your Ticket ${ticket.name}: go on. You were stopped by what is settled now.`,
+    ...settledFor(state, ticket),
     '',
     ...(ticket.sentBack
       ? [`Before you were stopped you were sent this to fix: ${ticket.sentBack}. See ${join(reportsOf(folder, ticket.name), `failure-${ticket.attempts}.txt`)}`]
@@ -396,7 +410,7 @@ const resume: Action = async (folder, name, skipped) => {
   if (ticket.state !== 'running' || ticket.untold.length === 0) return release(() => {});
   const problem = deliver(ticket.sessions.implementer!.terminal!, () => {
     justSent.add(name);
-    return answersFor(folder, state, ticket).join('\n');
+    return goOn(folder, state, ticket).join('\n');
   });
   if (problem) skipped.add(name);
   await updateState(folder, (now) => {
@@ -665,7 +679,8 @@ function waitsFor(state: State, ticket: Ticket, frozen: boolean): string | null 
   }
   if (ticket.state === 'ready') {
     if (frozen) return approvals;
-    const start = ticket.untold.length > 0 ? '"next", to tell it the answer' : '"next", to start it';
+    const goesOn = ticket.untold.length > 0 && ticket.sessions.implementer?.terminal;
+    const start = goesOn ? '"next", to tell it the answer' : '"next", to start it';
     return placesTaken(state.tickets) < atOnce ? start : 'a free place';
   }
   const busy = ticket.job && isAlive(ticket.job.pid) ? ticket.job.kind : null;

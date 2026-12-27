@@ -112,7 +112,7 @@ export interface Ticket {
   checked: { base: string; commit: string } | null;
   /** Which commit goes on top of which, recorded before the merge. */
   merge: { onto: string; commit: string } | null;
-  /** The numbers of the Blockers that stopped it, whose answers its Implementer has not been sent. */
+  /** The numbers of the Blockers that stopped or held it, whose answers its Implementer has not been told. */
   untold: number[];
   /** Set while its tab is still to be interrupted, with the process that is doing that, if one is. */
   interrupt: { pid: number | null } | null;

@@ -50,7 +50,8 @@ const halted: TicketState[] = ['paused', 'stopped', 'held'];
 
 /**
  * Gives every Ticket the state that the open Blockers leave it in. A merged one and one whose merge has begun are left
- * as they are. A Ticket that had begun keeps its worktree and session, and is told the answers when it goes on.
+ * as they are. A Ticket that had begun keeps its worktree and session. Each that waits is told the answers when it goes
+ * on or starts, as it reads the documents that raised the question, which an answer does not change.
  */
 export function applyBlockers({ tickets, blockers }: Pick<State, 'tickets' | 'blockers'>): void {
   const open = blockers.filter(unsettled);
@@ -61,10 +62,10 @@ export function applyBlockers({ tickets, blockers }: Pick<State, 'tickets' | 'bl
     const begun = Boolean(ticket.sessions.implementer);
     const was = ticket.state;
     ticket.state = stateAfterSettling(ticket, tickets, open, begun);
+    if (halted.includes(ticket.state)) ticket.untold = [...new Set([...ticket.untold, ...over.map((blocker) => blocker.number)])];
     if (!begun) continue;
     if (ticket.state === 'paused' || ticket.state === 'stopped') {
       ticket.step ??= 'build';
-      ticket.untold = [...new Set([...ticket.untold, ...over.map((blocker) => blocker.number)])];
       if (ticket.state === 'stopped' && was === 'running') ticket.interrupt = { pid: null };
     } else {
       // It goes on at build, and what was reported and checked before the answer no longer counts.

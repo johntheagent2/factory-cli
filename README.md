@@ -159,7 +159,7 @@ An Implementer that finds a problem it may not settle writes a file with the sec
 - **Paused, stopped and held Tickets take no place.** The others carry on. Committed, uncommitted and untracked work stays as it is.
 - **The guard** refuses every tool of a paused or stopped Ticket's session but `Read`, `Glob` and `Grep`, saying which Blocker it waits for. It reads the state file for that, tries again for two seconds if it cannot, and then refuses the call.
 - **`status`** lists the open Blockers with their Ticket and who waits for them.
-- **`answer`** settles a Blocker and leaves the Spec, design and Tickets as they are. A Ticket under several Blockers waits for all of them. One that had begun waits for a free place, and `next` then tells its Implementer, in the session it has, each problem and answer. It goes on at build, also if it had reported, and its earlier report and checks no longer count. `report-done` is refused until the answers are sent. A session that has ended is not opened again yet, and keeps the answer unsent.
+- **`answer`** settles a Blocker and leaves the Spec, design and Tickets as they are. A Ticket under several Blockers waits for all of them. One that had begun waits for a free place, and `next` then tells its Implementer, in the session it has, each problem and answer. It goes on at build, also if it had reported, and its earlier report and checks no longer count. A Ticket that was held, or stopped before it had a session, finds the problems and answers in its first message ("Before you started, this was settled: ..."). `report-done` is refused until the answers are sent. A session that has ended is not opened again yet, and keeps the answer unsent.
 
 ## A check that is ended
 
