@@ -13,26 +13,45 @@ To try it in one session: `claude --plugin-dir <this folder>`.
 | `/factory:init <name> <repo>...` | Makes the Feature folder, has you confirm each repo's commands, runs them on the main branch and opens the Feature's tab |
 | `/factory:grill-with-docs` | Interviews you with recommended answers, and writes terms to `docs/GLOSSARY.md` and lasting decisions to `docs/adr/` |
 | `/factory:to-spec` | Writes the Spec to `docs/spec.md` from the conversation |
-| `/factory:goldfish [document]` | Has the Spec reviewed by two agents that never saw the conversation, and shows you what was done with each finding |
+| `/factory:design` | From the approved Spec, writes the design to `docs/design.md` with its diagrams, has it reviewed, runs it through `humanizer` and shows it to the script |
+| `/factory:to-tickets` | From the approved design, writes the Tickets to `docs/issues/`, one repo each, has the script check them and has them reviewed |
+| `/factory:goldfish [spec \| design \| breakdown]` | Has a document reviewed by agents that never saw the conversation, and shows you what was done with each finding |
 | `/factory:build` | Makes your session the Orchestrator: it starts the Build, keeps it going and tells you what waits for you |
 
-All but `init` are typed in the Feature folder. `grill-with-docs` runs on `/factory:grilling` and `/factory:domain-modeling`, and `/factory:research` reads up on a question.
+All but `init` are typed in the Feature folder. `grill-with-docs` runs on `/factory:grilling` and `/factory:domain-modeling`, and `/factory:research` reads up on a question and keeps its notes in `docs/research/`. `design` uses `/factory:codebase-design`, `/factory:archify` for the diagrams and `/factory:humanizer`.
+
+## Design and Tickets
+
+- **`design` starts only when the Spec is approved.** The design has its modules, the test seams agreed in the Spec (you are asked again only if it needs others), diagrams, `## Contracts` and `## Breaking changes`, which lists each Breaking Change and Default Change with why it is needed and how users adapt.
+- **Diagrams** are in `docs/design/`, each as a page and the JSON it is made from. `archify` works in `.archify/` of the Feature folder, so that what it leaves behind is not part of what you approve.
+- **`humanizer` runs after the review** and changes only how the prose reads: no decision, no Contract's name or definition, no `Exists in:` line and no heading that the script reads.
+- **`to-tickets` starts only when the design is approved**, and asks you about the split before it writes.
+- **Neither skill approves anything by itself.** It tells you to read the document, and runs `approve` only when you say so; Claude Code then asks you to confirm.
 
 ## The Goldfish
 
-`goldfish` starts one fresh subagent for comprehension and one for zoom-out, at the same time. Each can only read (Opus, high effort) and is given the paths of the Spec, the glossary and the clones, and nothing of the conversation. Your session then takes up each finding or says why not, and shows you all of them in one table. It approves nothing. Only the Spec has reviews so far; other documents are refused.
+`goldfish` starts one fresh subagent for each review of a document, at the same time. Each can only read (Opus, high effort) and is given paths and nothing of the conversation.
+
+| Document | Reviews | Given |
+|---|---|---|
+| Spec | comprehension, zoom-out | the Spec, the glossary, the clones |
+| design | risks, wrong assumptions, and Breaking and Default Changes that are not listed | also the Spec |
+| breakdown | whether each Ticket can be built without guessing, and whether the Tickets build the whole Spec | the Tickets, the Spec, the design, the glossary, the clones |
+
+Your session then takes up each finding or says why not, and shows you all of them in one table. It approves nothing, and asks before it changes a document that is approved already.
 
 ## The copied skills
 
 | Folder | Holds |
 |---|---|
 | `skills/<name>/` | The skill in use |
-| `upstream/originals/<name>/` | The untouched original, all its files |
+| `upstream/originals/<name>/` | The untouched original: all its files, or for `archify` only those that the patch touches |
 | `upstream/changes/<name>.patch` | What is changed here, only for a changed skill |
 | `upstream/sources.json` | For each skill its repo, path, commit, version, licence and what was changed, or that it is the plugin's own |
 | `upstream/licenses/` | The licences |
 
 - **The original with its patch is the skill in use**, byte for byte. To change a pinned skill, edit it in `skills/`, then write the patch again as a diff from the original, with paths relative to the skill's folder, and say in `sources.json` what and why.
+- **A large skill is not kept twice.** A source marked `"originals": "changed files"` (`archify`, 27 MB) keeps only the originals of the files its patch touches. All other files in `skills/` are as they came, and `digest` in `sources.json` names the whole original, so that the test and the update notice a file that was changed without the patch.
 - **The Goldfish reviews are adapted**, too different from their originals for a patch. Their originals are kept and `sources.json` marks them.
 - **No skill or agent names a skill, agent or command that the plugin does not have**, and one that calls another calls it as `factory:<name>`.
 
@@ -46,7 +65,7 @@ npm run update-skills                        update, and commit if you say yes
 npm run update-skills -- grilling to-spec    only these, with or without --check
 ```
 
-It fetches each original's repo from GitHub and compares all the skill's files, `also` included, between the recorded commit and the tip of the default branch, and shows the difference. An update takes the new original, puts `upstream/changes/<name>.patch` on top and records the new commit and version. It runs `test/skills.test.ts` on the result in a temporary copy of the last commit, shows the resulting difference and asks `Commit this? [y/N]`. Only a yes changes your files, in one commit on the current branch.
+It fetches from GitHub only the commits it compares, without history, and compares all the skill's files, `also` included, between the recorded commit and the tip of the default branch, and shows the difference. It does not follow release tags, so the difference may hold work that is not released yet, also for `archify`. An update takes the new original, puts `upstream/changes/<name>.patch` on top and records the new commit and version. It runs `test/skills.test.ts` on the result in a temporary copy of the last commit, shows the resulting difference and asks `Commit this? [y/N]`. Only a yes changes your files, in one commit on the current branch.
 
 These are reported and left as they were, while the other skills go on:
 
@@ -54,8 +73,11 @@ These are reported and left as they were, while the other skills go on:
 - the original was moved or deleted, or holds something that is not a plain file
 - the licence files that cover it changed, or none is found
 - the skill is adapted (the Goldfish reviews)
+- a file of `archify` that its patch does not touch was changed here, which an update would drop
 
 To take such a change, do it by hand: put the new files in `upstream/originals/<name>/`, adapt `skills/<name>/` (and write its patch again, unless it is adapted), set `commit` and `version` in `sources.json`, run `npm test` and commit. For a licence, also replace the copy in `upstream/licenses/`. Until the new commit is recorded, the change is reported again.
+
+By hand for `archify`: put all new files in `skills/archify/` with the changes on top, keep in `upstream/originals/archify/` only the new originals of the files the patch touches, and put the `digest` that the failing test names as received into `sources.json`. Commit with `git add -f skills/archify`, as it has `.gitignore` files of its own.
 
 It does nothing while `skills/` or `upstream/` have uncommitted changes, when an original cannot be fetched, or before `npm install`. When the skill tests fail on the result it offers no commit: update the other skills by name, and that one by hand.
 
@@ -175,7 +197,7 @@ The breakdown is refused for a line that cannot be read, a cycle, a name that is
 └── sessions/            the settings and instructions of each agent's session
 ```
 
-The folder is a git repo of its own that ignores the clones, the worktrees, the reports, the sessions and the state file. The code repos get no files of the workflow. Deleting the folder removes all of a Feature.
+The folder is a git repo of its own that ignores the clones, the worktrees, the reports, the sessions, what `archify` works in (`.archify/`) and the state file. The code repos get no files of the workflow. Deleting the folder removes all of a Feature.
 
 Only one command at a time reads and writes the state. It holds `factory-state.json.lock` for that moment only, never while a clone or a check runs, and a lock whose process is gone is taken over.
 

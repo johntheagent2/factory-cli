@@ -5,11 +5,13 @@
  * written are those `unsafe` lets through. The working tree changes only after a yes.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -18,7 +20,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, posix } from 'node:path';
+import { dirname, join, posix, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 
 interface Source {
@@ -30,6 +32,10 @@ interface Source {
   version?: string;
   adapted?: boolean;
   origin?: string;
+  /** Too large to be kept twice: only the files that the patch touches are kept as originals. */
+  originals?: 'changed files';
+  /** Names all files of such an original. */
+  digest?: string;
 }
 
 type Copied = Source & Required<Pick<Source, 'repo' | 'path' | 'commit' | 'version'>>;
@@ -154,8 +160,11 @@ function fetcher(tmp: string) {
     if (!found) {
       const bare = join(tmp, 'repos', String(repos.size));
       try {
-        run(tmp, ['clone', '--bare', '--quiet', '--no-tags', '--', `https://github.com/${repo}.git`, bare]);
-        found = { bare, tip: git(bare, 'rev-parse', '--verify', 'HEAD^{commit}') };
+        // Only the commits that are compared, and none of their history, which can be far larger than the files.
+        run(tmp, ['init', '--bare', '--quiet', bare]);
+        run(bare, ['remote', 'add', 'origin', `https://github.com/${repo}.git`]);
+        run(bare, ['fetch', '--quiet', '--no-tags', '--depth=1', 'origin', 'HEAD']);
+        found = { bare, tip: git(bare, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}') };
       } catch (error) {
         throw new Refusal(`could not fetch ${repo}. Check the connection, then run this again.\n${(error as Error).message}`);
       }
@@ -164,9 +173,9 @@ function fetcher(tmp: string) {
     try {
       run(found.bare, ['cat-file', '-e', `${commit}^{commit}`]);
     } catch {
-      // History that was rewritten can still hand out the commit by its id.
+      // The recorded commit is fetched by its id, which also works when the history was rewritten.
       try {
-        run(found.bare, ['fetch', '--quiet', '--no-tags', 'origin', commit]);
+        run(found.bare, ['fetch', '--quiet', '--no-tags', '--depth=1', 'origin', commit]);
       } catch (error) {
         throw new Refusal(`could not fetch the recorded commit ${commit} from ${repo}.\n${(error as Error).message}`);
       }
@@ -237,22 +246,24 @@ function versionOf({ source, bare, tip }: Original): string | undefined {
       return undefined;
     }
   };
-  const manifest = ['.claude-plugin/plugin.json', 'plugin.json', 'package.json'].find(
+  // The skill's own manifest, if it has one, before those of the repo.
+  const manifest = [`${source.path}/package.json`, '.claude-plugin/plugin.json', 'plugin.json', 'package.json'].find(
     (path) => at(source.commit, path) === source.version,
   );
   const version = manifest && at(tip, manifest);
   return typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version) ? version : undefined;
 }
 
-/** `sources.json` with the new commit and version of one skill, and the rest as it was written. */
-function record(json: string, skill: string, commit: string, version: string): string {
+/** `sources.json` with the new commit, version and digest of one skill, and the rest as it was written. */
+function record(json: string, skill: string, commit: string, version: string, digest?: string): string {
   const start = json.search(new RegExp(`"skill"\\s*:\\s*"${skill}"`));
   const next = json.indexOf('"skill"', start + '"skill"'.length);
   const end = next < 0 ? json.length : next;
   const entry = json
     .slice(start, end)
     .replace(/("commit"\s*:\s*")[^"]*/, `$1${commit}`)
-    .replace(/("version"\s*:\s*")[^"]*/, `$1${version}`);
+    .replace(/("version"\s*:\s*")[^"]*/, `$1${version}`)
+    .replace(/("digest"\s*:\s*")[^"]*/, (found, label: string) => (digest ? `${label}${digest}` : found));
   return json.slice(0, start) + entry + json.slice(end);
 }
 
@@ -271,6 +282,32 @@ function replaceFolder(from: string, to: string): void {
   cpSync(from, to, { recursive: true });
 }
 
+/** The files a patch touches. */
+const touchedBy = (patch: string) => [...readFileSync(patch, 'utf8').matchAll(/^diff --git a\/(.+?) b\//gm)].map((match) => match[1]!);
+
+const sha256 = (content: string | Buffer) => createHash('sha256').update(content).digest('hex');
+
+/** Names all files of an original and their content: those of the folder, with those of `kept` in their place. */
+function digestOf(folder: string, kept: string): string {
+  const found = new Map<string, string>();
+  for (const root of [folder, kept]) {
+    for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
+      const path = join(entry.parentPath, entry.name);
+      if (entry.isFile()) found.set(relative(root, path).replaceAll('\\', '/'), sha256(readFileSync(path)));
+    }
+  }
+  return sha256([...found.keys()].sort().map((file) => `${file}\0${found.get(file)}\n`).join(''));
+}
+
+/** Copies these files, those that there are, from one folder to another. */
+function copyFiles(from: string, to: string, files: string[]): void {
+  mkdirSync(to, { recursive: true });
+  for (const file of files.filter((each) => existsSync(join(from, each)))) {
+    mkdirSync(dirname(join(to, file)), { recursive: true });
+    cpSync(join(from, file), join(to, file));
+  }
+}
+
 const foldersOf = (skill: string) => [`skills/${skill}`, `upstream/originals/${skill}`];
 
 /** Puts the changes made here on the new original, in the copy of the repo. Says so when the two clash. */
@@ -283,6 +320,13 @@ function apply(tmp: string, copy: string, original: Original): boolean {
   cpSync(stage, patched, { recursive: true });
 
   const patch = join(copy, 'upstream', 'changes', `${skill}.patch`);
+  const [used, originals] = foldersOf(skill).map((folder) => join(copy, folder));
+  if (source.originals && digestOf(used!, originals!) !== source.digest) {
+    say();
+    say(`${skill}: skills/${skill}/ differs from its original in more than the patch, which an update would drop.`);
+    say(`${skill}: put the change in upstream/changes/${skill}.patch or take it back. It is left as it was.`);
+    return false;
+  }
   if (existsSync(patch)) {
     try {
       // Without a repo around it, or git would pass over the files silently.
@@ -299,13 +343,17 @@ function apply(tmp: string, copy: string, original: Original): boolean {
     }
   }
 
-  const [used, originals] = foldersOf(skill);
-  replaceFolder(patched, join(copy, used!));
-  replaceFolder(stage, join(copy, originals!));
+  replaceFolder(patched, used!);
+  let digest: string | undefined;
+  if (source.originals) {
+    digest = digestOf(stage, stage);
+    rmSync(originals!, { recursive: true, force: true });
+    copyFiles(stage, originals!, existsSync(patch) ? touchedBy(patch) : []);
+  } else replaceFolder(stage, originals!);
   const sources = join(copy, 'upstream', 'sources.json');
   const version = versionOf(original);
   if (!version) say(`${skill}: no new version could be read from ${source.repo}, so ${source.version} stays recorded`);
-  writeFileSync(sources, record(readFileSync(sources, 'utf8'), skill, tip, version ?? source.version));
+  writeFileSync(sources, record(readFileSync(sources, 'utf8'), skill, tip, version ?? source.version, digest));
   return true;
 }
 
