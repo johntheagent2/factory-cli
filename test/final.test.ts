@@ -473,3 +473,93 @@ describe('a Blocker, and documents that are not approved', () => {
     expect(fake.terminals()).toHaveLength(opened + 1);
   });
 });
+
+describe('a final Reviewer whose session ended', () => {
+  const reviewers = (fake: Herdr) => fake.terminals().filter((each) => each.labels['factory.ticket'] === 'final_web');
+  const flag = (argv: string[], name: string) => argv[argv.indexOf(name) + 1];
+  const sessionOf = (folder: string) => stateOf(folder).finals[0].session;
+  const end = (folder: string, fake: Herdr) => fake.set(sessionOf(folder).terminal, { state: 'finished' });
+
+  it('is resumed and told so, and its review is then taken', async () => {
+    const { folder, fake, run, review } = await atFinalReview();
+    const [first] = reviewers(fake);
+    end(folder, fake);
+    expect(await run('status')).toContain('"next" opens it again');
+    expect((await factoryWith(fake.env, folder, 'news')).stdout).toContain('web: "next" has something to do, to open the session in the tab "web final review" again');
+
+    await run('next');
+    await run('next');
+
+    const [, again, ...more] = reviewers(fake);
+    expect(more).toEqual([]);
+    expect(flag(again!.argv, '--resume')).toBe(flag(first!.argv, '--session-id'));
+    expect(flag(again!.argv, '--tools')).toBe(flag(first!.argv, '--tools'));
+    expect(again!.argv).toHaveLength(first!.argv.length);
+    expect(again!.argv.at(-1)).toContain('about your final review of web: your session had ended');
+    expect(again!.argv.at(-1)).toContain('report-review');
+    expect(fake.tabs().map((tab) => tab.name)).toEqual(['1', 'web final review']);
+    await review.review();
+    expect(await run('next')).toContain('web: waits for you');
+  });
+
+  it('is started anew once when it cannot be resumed, then left to the user, until it has handed over', async () => {
+    const { folder, fake, run } = await atFinalReview();
+    const again = async () => {
+      end(folder, fake);
+      await run('next');
+      return reviewers(fake);
+    };
+    const [first] = await again();
+    const [, , anew] = await again();
+
+    expect(flag(anew!.argv, '--session-id')).not.toBe(flag(first!.argv, '--session-id'));
+    expect(anew!.argv.at(-1)).toContain('You are the final Reviewer of the repo web');
+    expect(anew!.argv.at(-1)).toContain('Another session had begun this work');
+    expect(await again()).toHaveLength(3);
+    expect(await run('status')).toContain('has ended without "report-review"');
+    expect((await factoryWith(fake.env, folder, 'news')).stdout).toContain('Tell the user.');
+  });
+
+  it('is not opened while the Build is paused', async () => {
+    const { folder, fake, run } = await atFinalReview();
+    await run('pause');
+    end(folder, fake);
+
+    await run('next');
+    expect(reviewers(fake)).toHaveLength(1);
+
+    await run('resume');
+    await run('next');
+    expect(reviewers(fake)).toHaveLength(2);
+  });
+
+  it('is not opened twice when "next" was killed while it opened it', async () => {
+    const { folder, fake, run } = await atFinalReview();
+    end(folder, fake);
+    fake.answer('hc run', { stall: 5000 });
+    const running = startFactoryWith(fake.env, folder, 'next');
+    while (reviewers(fake).length < 2) await delay(50);
+    running.kill('SIGKILL');
+    await new Promise((done) => running.on('exit', done));
+    fake.answer('hc run', undefined);
+
+    await run('next');
+
+    expect(reviewers(fake)).toHaveLength(2);
+    expect(stateOf(folder).finals[0]).toMatchObject({ job: null, session: { terminal: reviewers(fake)[1]!.address, resumed: true } });
+  });
+
+  it('of a fix Ticket is opened again like any, with its own Ticket file', async () => {
+    const { folder, fake, run, review } = await atFinalReview();
+    await review.review({ mustFix: ['No greeting'] });
+    await run('next');
+    const implementer = stateOf(folder).tickets[1].sessions.implementer;
+    fake.set(implementer.terminal, { state: 'finished' });
+
+    await run('next');
+
+    const again = fake.terminals().at(-1)!;
+    expect(flag(again.argv, '--resume')).toBe(implementer.id);
+    expect(again.argv.at(-1)).toContain(`Your Ticket: ${join(folder, 'reports/fix_1_web/ticket.md')}`);
+  });
+});

@@ -153,7 +153,8 @@ export async function catchUp(given: string[]): Promise<number> {
     checkReady(folder, state);
     const running = state.catchingUp;
     if (running && isAlive(running.pid)) throw new Refusal(`"catch-up" is running already, as process ${running.pid}. Wait for it to end.`);
-    state.catchingUp = { pid: process.pid };
+    // The command that a dead one left is kept until it is ended.
+    state.catchingUp = { pid: process.pid, ...(running?.command && { command: running.command }) };
     log(state, 'catch-up: started');
     return { repos: landingRepos(folder, state).filter(({ name }) => !isPushed(folder, state, name)), left: running?.command };
   });

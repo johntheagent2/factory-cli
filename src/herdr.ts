@@ -91,10 +91,10 @@ interface Seen {
   labels?: Record<string, string>;
 }
 
-/** The terminal that has this label, or undefined. */
-export function terminalLabelled(key: string, value: string): string | undefined {
+/** The terminal that has this label and is none of `except`, or undefined. */
+export function terminalLabelled(key: string, value: string, except: string[] = []): string | undefined {
   const { terminals } = JSON.parse(run('hc', 'ls', '--all', '--json')) as { terminals: Seen[] };
-  return terminals.find((each) => each.labels?.[key] === value)?.address;
+  return terminals.find((each) => each.labels?.[key] === value && !except.includes(each.address))?.address;
 }
 
 /** What Herdr says of a session. */
@@ -119,7 +119,7 @@ export function standingOf(terminal: string): Standing | undefined {
     if ((error as Error).message.includes('not_found')) return ended;
     throw error;
   }
-  if (seen.state === 'finished') return ended;
+  if (seen.state === 'finished') return { ...ended, turn: seen.turn ?? 0 };
   const { state, msg = '' } = seen.status ?? { state: 'none' };
   if (state === 'blocked' || state === 'error' || state === 'done' || state === 'idle' || state === 'working' || state === 'none') {
     return { how: state, message: msg, turn: seen.turn ?? 0, since: seen.status_ms };

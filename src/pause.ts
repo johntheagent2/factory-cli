@@ -8,6 +8,7 @@ import { deliver, isStarting, isTakingUp, waitsFor } from './attention.ts';
 import { endCommands } from './checks.ts';
 import * as herdr from './herdr.ts';
 import { plugin } from './places.ts';
+import { terminalOf } from './reopen.ts';
 import { Refusal } from './refusal.ts';
 import {
   findFeatureFolder,
@@ -45,7 +46,7 @@ export async function arrive(session: Session): Promise<void> {
 /** What becomes of a session that the pause is to interrupt, and why it waits if it does. */
 function interrupt(job: Job | null, session: Session): { how: 'interrupted' | 'not at work' | 'later'; why?: string } {
   const opening = job?.kind === 'open' && isAlive(job.pid);
-  const terminal = session.terminal ?? (opening ? null : herdr.terminalLabelled('factory.session', session.id));
+  const terminal = session.terminal ?? (opening ? null : terminalOf(session));
   if (!terminal) return { how: opening ? 'later' : 'not at work' };
   const seen = herdr.standingOf(terminal);
   // Esc would answer a prompt, which is the user's to do.

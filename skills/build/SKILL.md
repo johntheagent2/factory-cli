@@ -34,7 +34,9 @@ Here only the script starts agents, but for the subagent of an Impact check, as 
 build
 ```
 
-It needs the three approvals and proven commands. On a Build that has started already it changes nothing, so run it also to carry on.
+It needs the three approvals and proven commands. On a Build that has started already it starts nothing anew, so run it also to carry on.
+
+**Carrying on** in a new session, after a crash or a full context, run these: `build`, `status`, `next`, and then `news` as under 2. `build` makes you the Orchestrator, to whom the tabs report from then on, and `next` opens sessions again that ended. Then tell the user in a few lines where things stand and which Blockers are open. Ask nothing that the state can tell.
 
 ## 2. Go on
 
@@ -68,12 +70,13 @@ When the user wants the Build to halt, such as to use their machine or plan for 
 After each run, tell the user in a few lines what waits for them and in which tab, and pass on the choices the Implementer made alone when a Ticket is merged.
 
 - **A tab waits for the user**, such as for the question whether to trust the folder, also when Herdr gives the session no status: name the tab. Never answer a session's prompt for them, and type nothing into it.
-- **A session finished without a report, failed or ended**: say so and name the tab, where they read what it needs.
+- **A session finished without a report or failed**: say so and name the tab, where they read what it needs.
+- **A session ended**: `next` opens it again, which needs nothing from you. When the script says it has ended and does not say that `next` opens it, tell the user.
 - **A failed check or a conflict** needs nothing from you: `next` sends it to the Implementer, at most three times for a Ticket. Say in a line which Ticket has which fix attempt. After the third, or when a worktree left its branch, the script raises a Blocker.
 - **An open Blocker** is for the user to decide, as under 4.
 - **An Impact check** is due: run it as under 8.
 - **A review** needs nothing from you: `next` opens the Reviewer's tab, and the findings go to the Implementer without you. When findings are left after two Fix rounds, judge them as under 7.
-- **A failure that is not sent**: `next` says why, such as that Herdr refused, or that the session is at a prompt or has ended. Run `next` again once that is put right. An ended session cannot be opened again yet.
+- **A failure that is not sent**: `next` says why, such as that Herdr refused, or that the session is at a prompt. Run `next` again once that is put right.
 - **A first message that was lost** is sent again by `next`, once. When the session still does nothing, tell the user to write in its tab.
 - **A document that is not approved as it is**: nothing starts or merges. Show what differs, and let the user decide whether to approve it again or put it back.
 
@@ -167,7 +170,7 @@ It is no decision of the user. Affected and unclear stop the Ticket and Hold wha
 
 ## 9. The final diffs
 
-When every Ticket is merged, `next` has a Reviewer read the whole diff of each repo that changed. What it finds to fix becomes a fix Ticket, which needs nothing from you: go on with `next`. When a repo waits for the user, bring it to them, one repo after the other:
+When every Ticket is merged, `next` has a Reviewer read the whole diff of each repo that changed. What it finds to fix becomes a fix Ticket, which needs nothing from you: go on with `next`. A final Reviewer whose session ended is opened again by `next`, as under 3. When a repo waits for the user, bring it to them, one repo after the other:
 
 ```
 show final <repo>
@@ -198,7 +201,7 @@ Go on with the landing once `status` says that every changed repo is approved.
 
 ## 10. The landing
 
-`next` and `status` say which of these is next.
+`next` and `status` say which of these is next. A `catch-up` or `land` that was cut off, as when you were closed, is run again, `land` with the same name.
 
 ```
 catch-up

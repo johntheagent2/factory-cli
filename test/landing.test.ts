@@ -230,6 +230,28 @@ describe('a "catch-up" that is running', () => {
   });
 });
 
+describe('a "catch-up" that was killed', () => {
+  it('is run again, which ends what it left and catches up', async () => {
+    const { folder, clone, remote } = await approved();
+    const upstream = moveMain(remote, { 'late.txt': 'late\n' });
+    writeFileSync(join(folder, '../linger'), '');
+    const before = tip(clone);
+    const child = startFactory(folder, 'catch-up');
+    const ended = new Promise((done) => child.on('exit', done));
+    const pids = join(folder, '../pids.log');
+    while (!existsSync(pids) || !stateOf(folder).catchingUp.command) await delay(50);
+    child.kill('SIGKILL');
+    await ended;
+    expect(tip(clone)).toBe(before);
+
+    expect(await ok(folder, 'catch-up')).toContain('the diff is what the user approved');
+
+    for (const pid of readFileSync(pids, 'utf8').split(' ')) expect(() => process.kill(Number(pid), 0)).toThrow();
+    expect(git(clone, 'merge-base', integration, upstream)).toBe(upstream);
+    expect(stateOf(folder).catchingUp).toBeNull();
+  }, 180_000);
+});
+
 describe('a push', () => {
   const hook = (repo: string, name: string, script: string) => writeFileSync(join(repo, 'hooks', name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
 

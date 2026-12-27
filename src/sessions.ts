@@ -204,7 +204,13 @@ export const labelsOf = (state: State, ticket: Owner, role: AgentRole, sessionId
   'factory.session': sessionId,
 });
 
-/** Writes the files of a session of this role and returns the program to run. */
+export const firstMessageFor = (folder: string, state: State, ticket: Ticket, role: AgentRole) =>
+  firstMessages[role](folder, state, ticket);
+
+/**
+ * Writes the files of a session of this role and returns the program to run. A session that is `resumed` is given the
+ * message alone, with all the flags it was started with, which a resume does not keep.
+ */
 export function agentArgv(
   folder: string,
   state: State,
@@ -214,6 +220,7 @@ export function agentArgv(
   sessionName: string,
   message: string,
   alsoRead: string[] = [],
+  resumed = false,
 ): string[] {
   const { model, effort, tools, instructions } = agentOf(role);
   const sessions = join(folder, 'sessions');
@@ -230,11 +237,20 @@ export function agentArgv(
     ...['--model', model, '--effort', effort, '--permission-mode', 'auto'],
     ...['--setting-sources', 'project', '--strict-mcp-config', '--settings', settings, '--plugin-dir', plugin],
     ...['--add-dir', reports, '--tools', tools, '--append-system-prompt-file', prompt],
-    ...['--session-id', sessionId, '--name', sessionName],
+    ...[resumed ? '--resume' : '--session-id', sessionId, '--name', sessionName],
     message,
   ];
 }
 
-/** The same for the agent of this role of a Ticket, with its first message. */
-export const sessionArgv = (folder: string, state: State, ticket: Ticket, role: AgentRole, sessionId: string) =>
-  agentArgv(folder, state, ticket, role, sessionId, tabName(ticket.name, role), firstMessages[role](folder, state, ticket).join('\n'));
+/** The same for the agent of this role of a Ticket, with its first message unless another is given. */
+export const sessionArgv = (
+  folder: string,
+  state: State,
+  ticket: Ticket,
+  role: AgentRole,
+  sessionId: string,
+  { resumed = false, message }: { resumed?: boolean; message?: string } = {},
+) => {
+  const sent = message ?? firstMessageFor(folder, state, ticket, role).join('\n');
+  return agentArgv(folder, state, ticket, role, sessionId, tabName(ticket.name, role), sent, [], resumed);
+};

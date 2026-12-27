@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { needOf, needOfFinal, type Need } from './attention.ts';
 import * as herdr from './herdr.ts';
 import { finalKey, finalNews, finalsDone, finalsDue, readTipsFromFiles, tabNameOf, type FinalDue } from './final.ts';
+import { planFor } from './reopen.ts';
 import { impactsDue } from './impact.ts';
 import { deslopMinutes, type Due } from './lifecycle.ts';
 import { baselineProblems, dueNow, isStuck, nextKey } from './next.ts';
@@ -36,7 +37,15 @@ function toDo(role: AgentRole, { kind }: Need, resent: boolean): string {
 }
 
 /** What may need somebody about a session, as `needs` finds it, which is returned. */
-function needNews(state: State, about: string, role: AgentRole, session: Session, needs: () => Need | null, seen: Seen): Need | null {
+function needNews(
+  folder: string,
+  state: State,
+  { name, tab, about }: { name: string; tab: string; about: string },
+  role: AgentRole,
+  session: Session,
+  needs: () => Need | null,
+  seen: Seen,
+): Need | null {
   let need: Need | null;
   try {
     need = needs();
@@ -45,7 +54,12 @@ function needNews(state: State, about: string, role: AgentRole, session: Session
     return null;
   }
   // A short silence is nothing, and while the Build is paused sessions are to be quiet.
-  if (need && !(need.kind === 'idle' && (!need.long || state.paused))) {
+  if (need?.kind === 'ended' && role !== 'deslop' && planFor(session)) {
+    // It is nothing for the user. Nothing is opened while the Build is paused or a document is not approved.
+    const quiet = state.nexts.some(isAlive) || Boolean(state.paused) || baselineProblems(folder, state).length > 0;
+    const line = `${name}: "next" has something to do, to open the session in the tab "${tab}" again. Run "next".`;
+    seen.items.push({ key: `${session.terminal} ended`, line, quiet });
+  } else if (need && !(need.kind === 'idle' && (!need.long || state.paused))) {
     const resent = Boolean(session.resent);
     seen.items.push({
       key: `${session.terminal} ${need.kind}${need.kind === 'lost' && resent ? ' again' : ''}`,
@@ -55,11 +69,12 @@ function needNews(state: State, about: string, role: AgentRole, session: Session
   return need;
 }
 
-function sessionNews(state: State, ticket: Ticket, role: AgentRole, seen: Seen): void {
+function sessionNews(folder: string, state: State, ticket: Ticket, role: AgentRole, seen: Seen): void {
   const session = ticket.sessions[role]!;
   const { name } = ticket;
-  const about = `${name}: its session in the tab "${tabName(name, role)}"`;
-  const need = needNews(state, about, role, session, () => needOf(ticket, role), seen);
+  const tab = tabName(name, role);
+  const about = `${name}: its session in the tab "${tab}"`;
+  const need = needNews(folder, state, { name, tab, about }, role, session, () => needOf(ticket, role), seen);
   const { deslop } = ticket;
   const atPrompt = need?.kind === 'prompt' || need?.kind === 'trust' || need?.kind === 'question';
   if (role !== 'deslop' || state.paused || atPrompt || ticket.state !== 'running' || ticket.step !== 'deslop' || deslop?.outcome !== null) return;
@@ -138,11 +153,12 @@ function look(folder: string, state: State): Seen {
   }
   if (allMerged(state)) seen.items.push({ key: 'merged', line: 'Every Ticket is merged.' });
   for (const ticket of state.tickets) {
-    for (const role of Object.keys(ticket.sessions) as AgentRole[]) sessionNews(state, ticket, role, seen);
+    for (const role of Object.keys(ticket.sessions) as AgentRole[]) sessionNews(folder, state, ticket, role, seen);
   }
   for (const entry of state.finals) {
-    const about = `${entry.repo}: its final Reviewer in the tab "${tabNameOf(entry.repo)}"`;
-    if (entry.session) needNews(state, about, 'reviewer', entry.session, () => needOfFinal(entry), seen);
+    const tab = tabNameOf(entry.repo);
+    const owner = { name: entry.repo, tab, about: `${entry.repo}: its final Reviewer in the tab "${tab}"` };
+    if (entry.session) needNews(folder, state, owner, 'reviewer', entry.session, () => needOfFinal(entry), seen);
   }
   if (allMerged(state)) seen.items.push(...finalNews(folder, state));
   seen.items.push(...impactNews(folder, state), ...nextNews(folder, state));

@@ -9,7 +9,8 @@ import { unsettled } from './blockers.ts';
 import { checkReportFile, unstarted } from './commands.ts';
 import * as herdr from './herdr.ts';
 import { atOnce, isToInterrupt, settle } from './lifecycle.ts';
-import { closeTabOf, firstMessageOf, listed, tabShowing, tellOrchestrator } from './next.ts';
+import { closeEarlierTab, closeTabOf, firstMessageOf, listed, tabShowing, tellOrchestrator } from './next.ts';
+import { anotherHadBegun, handedOver, opened, terminalOf } from './reopen.ts';
 import { arrive, interruptFinal } from './pause.ts';
 import { finalNameOf, reportsOf, worktreeOf } from './places.ts';
 import { Refusal } from './refusal.ts';
@@ -142,16 +143,27 @@ function firstMessage(folder: string, state: State, repo: string, base: string):
   ];
 }
 
+/** The message with which a final Reviewer whose session ended is opened again. */
+function reopening(folder: string, repo: string, how: 'resume' | 'anew', first: string[]): string[] {
+  if (how === 'anew') return [...first, '', anotherHadBegun(folder, finalNameOf(repo))];
+  return [
+    `The factory's script, about your final review of ${repo}: your session had ended, and this is it again.`,
+    'Your reading does not count, so read it from the start.',
+    ...first,
+  ];
+}
+
 /** Starts the session of the final Reviewer of a repo, in a worktree of its own. */
 async function openReview(folder: string, repo: string, skipped: Set<string>): Promise<void> {
   const name = finalNameOf(repo);
   const worktree = worktreeOf(folder, name);
   const state = await readState(folder);
-  const { id, terminal: recorded } = entryOf(state, repo).session!;
-  let terminal = recorded;
+  const session = entryOf(state, repo).session!;
+  const { id, reopen } = session;
+  let terminal: string | null;
   try {
     // A command that was ended may have started the session without recording it.
-    terminal ??= herdr.terminalLabelled('factory.session', id) ?? null;
+    terminal = terminalOf(session) ?? null;
   } catch (error) {
     // The mark stays, so that the next "next" looks again before it starts anything.
     skipped.add(name);
@@ -170,8 +182,10 @@ async function openReview(folder: string, repo: string, skipped: Set<string>): P
         return latest;
       });
       const owner = { name, repo };
-      const message = firstMessage(folder, now, repo, base).join('\n');
-      const argv = agentArgv(folder, now, owner, 'reviewer', id, tabNameOf(repo), message, [join(folder, 'reports')]);
+      const first = () => firstMessage(folder, now, repo, base);
+      const message = (reopen ? reopening(folder, repo, reopen.how, first()) : first()).join('\n');
+      if (reopen) closeEarlierTab(repo, session);
+      const argv = agentArgv(folder, now, owner, 'reviewer', id, tabNameOf(repo), message, [join(folder, 'reports')], reopen?.how === 'resume');
       // Kept, so that it can be sent again if it is lost.
       writeFileSync(firstMessageOf(folder, name, 'reviewer'), message);
       terminal = herdr.startSession({ folder: worktree, parent, labels: labelsOf(now, owner, 'reviewer', id, space), argv });
@@ -179,7 +193,9 @@ async function openReview(folder: string, repo: string, skipped: Set<string>): P
   } catch (error) {
     skipped.add(name);
     await updateState(folder, (now) => {
-      Object.assign(entryOf(now, repo), { job: null, session: null, reading: null });
+      const entry = entryOf(now, repo);
+      // One that is to be opened again stays so, as it has its work.
+      Object.assign(entry, { job: null, reading: null, ...(!entry.session?.reopen && { session: null }) });
       log(now, `${repo}: no tab could be opened for its final Reviewer`);
     });
     console.log(`${repo}: no tab could be opened for its final Reviewer. ${(error as Error).message}\n"next" tries again when it is run again.`);
@@ -189,6 +205,7 @@ async function openReview(folder: string, repo: string, skipped: Set<string>): P
   const paused = await updateState(folder, (now) => {
     const session = entryOf(now, repo).session!;
     Object.assign(session, { terminal, startedAt });
+    opened(session);
     // Paused while its session was started.
     if (now.paused) session.pause = { pid: null };
     log(now, `${repo}: its final Reviewer runs in terminal ${terminal}`);
@@ -287,6 +304,10 @@ export function finalsDue(folder: string, state: State, frozen: boolean, skipped
     }
     // A command that ended while it opened the tab left its mark.
     else if (job?.kind === 'open') found.push({ repo, kind: 'open' });
+    // Its session ended.
+    else if (session?.reopen) {
+      if (!frozen) found.push({ repo, kind: 'open' });
+    }
     else if (session?.terminal && !session.closed && !reading && !frozen) found.push({ repo, kind: 'ask' });
   }
 
@@ -357,6 +378,7 @@ export async function reportFinalReview(folder: string, repo: string, path: stri
     Object.assign(entry, { read: { at: new Date().toISOString(), head: entry.reading.head }, notes, job: null });
     // One that could not be interrupted is done, so there is nothing left to interrupt.
     delete entry.session?.pause;
+    handedOver(entry.session);
     log(state, `${repo}: its final diff is reviewed, ${mustFix.length} to fix, ${notes.length} note(s), ${path}`);
     const findings = mustFix.map(({ title, text }) => `## ${title}\n\n${text}\n`).join('\n');
     const fix =
