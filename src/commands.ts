@@ -492,7 +492,8 @@ export async function build(given: string[]): Promise<number> {
   if (!started) console.log(message);
   else {
     const tried = await countAnew(folder);
-    console.log(tried.join('\n') || 'Nothing changed.', `\nThe Build started already, at ${started}. Go on with "next".`);
+    const already = `The Build started already, at ${started}.`;
+    console.log([...tried, tried.length > 0 ? already : `${already} Nothing changed.`, 'Go on with "next".'].join(' '));
   }
   return 0;
 }
