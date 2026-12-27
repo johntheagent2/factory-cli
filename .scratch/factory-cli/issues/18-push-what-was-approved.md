@@ -6,7 +6,7 @@
 
 **Blocked by:** 17 (Review and approve each repo's final diff)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Nothing is pushed until every changed repo is approved
 - [ ] If the main branch moved, it is merged in and the checks run. The approval stands if the content of the diff is the same, and is asked for again if not
