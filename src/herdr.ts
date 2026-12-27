@@ -15,14 +15,32 @@ function run(program: Program, ...args: string[]): string {
   }
 }
 
-interface Window {
-  spaces: { id: string; tabs: { terminals: { terminal: string }[] }[] }[];
+export interface Tab {
+  id: string;
+  terminals: { terminal: string }[];
 }
+
+interface Window {
+  spaces: { id: string; tabs: Tab[] }[];
+}
+
+const spaces = () => (JSON.parse(run('herdr-app', 'ls')) as Window).spaces;
+
+const holds = (tab: Tab, terminal: string) => tab.terminals.some((each) => each.terminal === terminal);
+
+/** The tab with this id, or else the one that shows this terminal. */
+export function tabOf({ id, terminal }: { id: string | null; terminal: string }): Tab | undefined {
+  const tabs = spaces().flatMap((space) => space.tabs);
+  return id ? tabs.find((tab) => tab.id === id) : tabs.find((tab) => holds(tab, terminal));
+}
+
+export const renameTab = (id: string, name: string) => void run('herdr-app', 'do', 'tab.rename', JSON.stringify({ id, name }));
+
+export const closeTab = (id: string) => void run('herdr-app', 'do', 'tab.close', JSON.stringify({ id, confirmed: true }));
 
 /** The space of the window that shows this terminal. */
 export function spaceOf(terminal: string): string {
-  const { spaces } = JSON.parse(run('herdr-app', 'ls')) as Window;
-  const space = spaces.find(({ tabs }) => tabs.some(({ terminals }) => terminals.some((each) => each.terminal === terminal)));
+  const space = spaces().find(({ tabs }) => tabs.some((tab) => holds(tab, terminal)));
   if (!space) throw new Error(`No space of the Herdr window shows the terminal ${terminal}.`);
   return space.id;
 }
@@ -40,3 +58,59 @@ export interface NewTab {
 export function openTab(tab: NewTab): void {
   run('herdr-app', 'do', 'tab.new', JSON.stringify(tab));
 }
+
+export interface NewSession {
+  folder: string;
+  /** The terminal that is told when the session is stuck, fails or ends. */
+  parent: string;
+  labels: Record<string, string>;
+  /** The program the terminal runs. */
+  argv: string[];
+}
+
+/**
+ * Starts a program in a terminal that outlives this one, which gets a tab of its own in the space of its "herdr.space"
+ * label without taking the focus. Returns the terminal.
+ */
+export function startSession({ folder, parent, labels, argv }: NewSession): string {
+  const flags = Object.entries(labels).flatMap(([key, value]) => ['--label', `${key}=${value}`]);
+  const printed = run('hc', 'run', '--bg', '--json', '--cwd', folder, '--parent', parent, '--outlive-parent', ...flags, ...argv);
+  const { address } = JSON.parse(printed) as { address?: string };
+  if (!address) throw new Error(`hc run named no terminal: ${printed.trim()}`);
+  return address;
+}
+
+interface Seen {
+  address: string;
+  state: string;
+  status?: { state: string; msg?: string } | null;
+  labels?: Record<string, string>;
+}
+
+/** The terminal that has this label, or undefined. */
+export function terminalLabelled(key: string, value: string): string | undefined {
+  const { terminals } = JSON.parse(run('hc', 'ls', '--all', '--json')) as { terminals: Seen[] };
+  return terminals.find((each) => each.labels?.[key] === value)?.address;
+}
+
+/** How a session stands, as far as it may need somebody. */
+export interface Standing {
+  /** At a prompt, after a failed turn, after a finished turn, or with its program ended. */
+  how: 'blocked' | 'error' | 'done' | 'ended';
+  message: string;
+}
+
+export function standingOf(terminal: string): Standing | undefined {
+  let seen: Seen;
+  try {
+    seen = JSON.parse(run('hc', 'get', terminal, '--json')) as Seen;
+  } catch (error) {
+    if ((error as Error).message.includes('not_found')) return { how: 'ended', message: '' };
+    throw error;
+  }
+  if (seen.state === 'finished') return { how: 'ended', message: '' };
+  const { state, msg = '' } = seen.status ?? { state: '' };
+  if (state === 'blocked' || state === 'error' || state === 'done') return { how: state, message: msg };
+}
+
+export const send = (terminal: string, text: string) => void run('hc', 'send', terminal, text);

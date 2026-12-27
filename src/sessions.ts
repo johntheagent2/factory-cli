@@ -1,0 +1,119 @@
+/**
+ * What the session of an agent in a tab is started with: nothing of the user's own setup, the plugin, the instructions of
+ * the repo it works in, and a first message of pointers. Carried over from the factory's launch of a session, as far as
+ * Claude Code's command line and settings can say it.
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import type { State, Ticket } from './state.ts';
+import { ticketBranchOf } from './workspace.ts';
+
+export const plugin = join(import.meta.dirname, '..');
+
+export const worktreeOf = (folder: string, ticket: string) => join(folder, 'worktrees', ticket);
+
+export const reportsOf = (folder: string, ticket: string) => join(folder, 'reports', ticket);
+
+/** With forward slashes, and none at the end. */
+const forward = (path: string) => path.replaceAll('\\', '/').replace(/\/$/, '');
+
+const instructionFiles = ['CLAUDE.md', 'CLAUDE.local.md', '.claude/**'];
+
+/**
+ * The user's instruction files, those of every folder above the worktree, which Claude Code would read as the project's,
+ * and those of what the session reads and does not work in.
+ */
+function instructionExcludes(worktree: string, readOnly: string[]): string[] {
+  const excludes = [`${forward(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'))}/**`];
+  for (let folder = worktree; dirname(folder) !== folder; ) {
+    folder = dirname(folder);
+    excludes.push(...instructionFiles.map((file) => `${forward(folder)}/${file}`));
+  }
+  for (const folder of readOnly) {
+    excludes.push(...instructionFiles.flatMap((file) => [`${forward(folder)}/${file}`, `${forward(folder)}/**/${file}`]));
+  }
+  return excludes;
+}
+
+/** A permission rule about all in a folder, as Claude Code writes an absolute path. */
+const rule = (tool: 'Read' | 'Edit', folder: string) =>
+  `${tool}(//${forward(folder).replace(/^([a-z]):/i, (_, drive: string) => drive.toLowerCase())}/**)`;
+
+/** The settings of a session, whose "env" says to a hook which session it is. */
+function settingsOf(folder: string, state: State, ticket: Ticket, role: string) {
+  const readOnly = [join(folder, 'docs'), ...state.repos.map((repo) => join(folder, repo.name))];
+  return {
+    autoMemoryEnabled: false,
+    attribution: false,
+    disableClaudeAiConnectors: true,
+    syncClaudeAiSkills: false,
+    syncClaudeAiPlugins: false,
+    disableBundledSkills: true,
+    autoContinueAtUsageLimit: false,
+    claudeMdExcludes: instructionExcludes(worktreeOf(folder, ticket.name), readOnly),
+    permissions: {
+      blockWritesOutsideWorkingDirectories: true,
+      allow: readOnly.map((path) => rule('Read', path)),
+      deny: ['Bash(git push:*)', 'PowerShell(git push:*)', ...readOnly.map((path) => rule('Edit', path))],
+    },
+    env: {
+      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
+      FACTORY_FOLDER: folder,
+      FACTORY_ROLE: role,
+      FACTORY_TICKET: ticket.name,
+    },
+  };
+}
+
+/** An agent of the plugin as the program of a session: its frontmatter and its instructions. */
+function agentOf(role: string) {
+  const text = readFileSync(join(plugin, 'agents', `${role}.md`), 'utf8').replaceAll('\r\n', '\n');
+  const [, frontmatter, instructions] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text)!;
+  const fields = Object.fromEntries(frontmatter!.split('\n').map((line) => line.split(/:\s*(.*)/s).slice(0, 2)));
+  return { model: fields.model!, effort: fields.effort!, tools: fields.tools!.replaceAll(' ', ''), instructions: instructions! };
+}
+
+function firstMessage(folder: string, state: State, ticket: Ticket): string {
+  const repo = state.repos.find((each) => each.name === ticket.repo)!;
+  const commands = Object.entries(repo.commands!)
+    .filter(([, command]) => command)
+    .map(([kind, command]) => `  ${kind}: ${command}`);
+  const docs = join(folder, 'docs');
+  const glossary = join(docs, 'GLOSSARY.md');
+  const reports = reportsOf(folder, ticket.name);
+  return [
+    `You are the Implementer of the Ticket ${ticket.name}. Build it in this worktree, on its branch ${ticketBranchOf(state.feature, ticket.name)}.`,
+    `Spec: ${join(docs, 'spec.md')}`,
+    `Design: ${join(docs, 'design.md')}`,
+    `Ticket: ${join(docs, 'issues', `${ticket.name}.md`)}`,
+    ...(existsSync(glossary) ? [`Glossary: ${glossary}`] : []),
+    'The commands of the repo, run from the root of the worktree and written for cmd.exe:',
+    ...commands,
+    `Report folder: ${reports}`,
+    `When you are done, write your report as a file in that folder and run, in the worktree: node "${join(plugin, 'src/factory.ts')}" report-done "<the file>"`,
+  ].join('\n');
+}
+
+/** Writes the files of the Implementer's session and returns the program to run. */
+export function implementerArgv(folder: string, state: State, ticket: Ticket, sessionId: string): string[] {
+  const role = 'implementer';
+  const { model, effort, tools, instructions } = agentOf(role);
+  const sessions = join(folder, 'sessions');
+  const settings = join(sessions, `${ticket.name}-${role}.json`);
+  const prompt = join(sessions, `${ticket.name}-${role}.md`);
+  const reports = reportsOf(folder, ticket.name);
+  mkdirSync(sessions, { recursive: true });
+  mkdirSync(reports, { recursive: true });
+  writeFileSync(settings, `${JSON.stringify(settingsOf(folder, state, ticket, role), null, 2)}\n`);
+  writeFileSync(prompt, instructions);
+  // "--add-dir" and "--tools" take all that follows up to the next flag, so neither is the last one.
+  return [
+    'claude',
+    ...['--model', model, '--effort', effort, '--permission-mode', 'auto'],
+    ...['--setting-sources', 'project', '--strict-mcp-config', '--settings', settings, '--plugin-dir', plugin],
+    ...['--add-dir', reports, '--tools', tools, '--append-system-prompt-file', prompt],
+    ...['--session-id', sessionId, '--name', ticket.name],
+    firstMessage(folder, state, ticket),
+  ];
+}

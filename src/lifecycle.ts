@@ -1,8 +1,11 @@
-/** The documents that are approved, in the order in which they may be, and whether an approval holds. */
+/**
+ * The documents that are approved, in the order in which they may be, and whether an approval holds. And the life of a
+ * Ticket: which Step follows which, and what is due.
+ */
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Approval, Approvals, DocumentKind } from './state.ts';
+import type { Approval, Approvals, DocumentKind, Job, Step, Ticket } from './state.ts';
 import * as workspace from './workspace.ts';
 
 interface Definition {
@@ -72,7 +75,7 @@ export function filesOf(folder: string, kind: DocumentKind): File[] {
     .map((path) => ({ path, content: readFileSync(join(folder, path)) }));
 }
 
-const approvedFiles = (folder: string, kind: DocumentKind, commit: string): File[] => {
+export const approvedFiles = (folder: string, kind: DocumentKind, commit: string): File[] => {
   const { roots, belongs } = documents[kind];
   return workspace
     .filesAt(folder, commit, roots)
@@ -136,4 +139,66 @@ export function standingOf(folder: string, approvals: Approvals, kind: DocumentK
     }
   }
   return reasons.length === 0 ? { status: 'approved' } : { status: 'lapsed', why: reasons.join('; ') };
+}
+
+/** The Steps of a Ticket in order. Deslop and review are not built yet. */
+const steps: Step[] = ['build', 'checks', 'merge'];
+
+/** The Step a Ticket goes back to when the integration branch moved since its checks. */
+export const stepWhenMoved: Step = 'checks';
+
+/** The Step that follows, or null when the Ticket is merged. */
+export const stepAfter = (step: Step): Step | null => steps[steps.indexOf(step) + 1] ?? null;
+
+/** How many Tickets are under way at once. A Ticket takes a place from build to merge. */
+const atOnce = 1;
+
+/** Makes ready every waiting Ticket whose dependencies are all merged. */
+export function settle(tickets: Ticket[]): void {
+  const merged = new Set(tickets.filter((ticket) => ticket.state === 'merged').map((ticket) => ticket.name));
+  for (const ticket of tickets) {
+    if (ticket.state === 'waiting' && ticket.dependencies.every((name) => merged.has(name))) ticket.state = 'ready';
+  }
+}
+
+export interface Due {
+  kind: Job['kind'];
+  ticket: Ticket;
+}
+
+/**
+ * The first thing that is due, or undefined. A Ticket that another command is working on, one that failed and one in
+ * `skipped` are left alone. While `frozen`, as the Baseline is not approved as it is, nothing starts or merges.
+ */
+export function due(tickets: Ticket[], frozen: boolean, skipped: Set<string>, isAlive: (pid: number) => boolean): Due | undefined {
+  const free = (ticket: Ticket) => !skipped.has(ticket.name) && !(ticket.job && isAlive(ticket.job.pid));
+  for (const ticket of tickets.filter(free)) {
+    const session = ticket.sessions.implementer;
+    if (ticket.state === 'merged') {
+      if (session?.terminal && !session.closed) return { kind: 'close', ticket };
+      continue;
+    }
+    if (ticket.state !== 'running') continue;
+    // A command that ended while it opened the tab left its mark.
+    if (ticket.job?.kind === 'open') return { kind: 'open', ticket };
+    if (ticket.failure) continue;
+    if (ticket.step === 'checks') return { kind: 'checks', ticket };
+    if (ticket.step === 'merge' && !frozen) return { kind: 'merge', ticket };
+  }
+  if (frozen || tickets.filter((ticket) => ticket.state === 'running').length >= atOnce) return;
+  const next = inOrder(tickets).find((ticket) => ticket.state === 'ready' && free(ticket));
+  if (next) return { kind: 'open', ticket: next };
+}
+
+/** The Tickets with each after those it depends on, and otherwise as they are. */
+function inOrder(tickets: Ticket[]): Ticket[] {
+  const byName = new Map(tickets.map((ticket) => [ticket.name, ticket]));
+  const placed = new Set<Ticket>();
+  const place = (ticket: Ticket) => {
+    if (placed.has(ticket)) return;
+    ticket.dependencies.forEach((name) => place(byName.get(name)!));
+    placed.add(ticket);
+  };
+  tickets.forEach(place);
+  return [...placed];
 }

@@ -98,20 +98,67 @@ export function factoryWith(extra: NodeJS.ProcessEnv, cwd: string, ...args: stri
 
 export const factory = (cwd: string, ...args: string[]) => factoryWith({}, cwd, ...args);
 
+export interface Terminal {
+  address: string;
+  state: 'live' | 'finished';
+  status?: { state: string; msg?: string };
+  labels: Record<string, string>;
+  /** The program it runs. */
+  argv: string[];
+  cwd: string;
+}
+
+export interface Tab {
+  id: string;
+  name: string;
+  terminals: string[];
+}
+
+export type Answer = { code?: number; output?: string; stall?: number };
+
 export interface Herdr {
   /** What to run the script with, so that it reaches the stand-in as if from this terminal. */
   env: NodeJS.ProcessEnv;
   /** Every call so far, as the program and its arguments. */
   calls: () => string[][];
+  /** Answers calls that start so in this way from now on; undefined takes it back. */
+  answer: (start: string, answer: Answer | undefined) => void;
+  /** The terminals that were started, the one of the user not among them. */
+  terminals: () => Terminal[];
+  /** The tabs of the window, the one of the user's terminal included. */
+  tabs: () => Tab[];
+  /** Changes what Herdr says of a terminal that was started. */
+  set: (terminal: string, change: Partial<Terminal>) => void;
+  /** Puts a terminal that nobody started through the stand-in into a tab, as the user may. */
+  join: (tab: string, terminal: string) => void;
 }
 
-/** A stand-in for Herdr's programs, which answers as told by the start of a command line. */
-export function herdr(answers: Record<string, { code?: number; output?: string }>, terminal = 't1'): Herdr {
+interface Window {
+  last: number;
+  spaces: { id: string; tabs: Tab[] }[];
+  terminals: Record<string, Terminal>;
+}
+
+/**
+ * A stand-in for Herdr's programs, which keeps the terminals and tabs that are opened, and answers as told by the start
+ * of a command line.
+ */
+export function herdr(answers: Record<string, Answer> = {}, terminal = 't1'): Herdr {
   const folder = tempDir();
   const file = join(folder, 'herdr.mjs');
   copyFileSync(join(import.meta.dirname, 'herdr-stand-in.mjs'), file);
-  writeFileSync(join(folder, 'answers.json'), JSON.stringify(answers));
+  const answersFile = join(folder, 'answers.json');
+  writeFileSync(answersFile, JSON.stringify(answers));
+  const windowFile = join(folder, 'window.json');
+  const own = { id: 'tb-user', name: '1', terminals: [terminal || 't1'] };
+  writeFileSync(windowFile, JSON.stringify({ last: 100, spaces: [{ id: 'sp-1', tabs: [own] }], terminals: {} }));
   const log = join(folder, 'calls.jsonl');
+  const window = () => JSON.parse(readFileSync(windowFile, 'utf8')) as Window;
+  const change = (alter: (now: Window) => void) => {
+    const now = window();
+    alter(now);
+    writeFileSync(windowFile, JSON.stringify(now));
+  };
   return {
     env: { FACTORY_HERDR: file, HC_TERMINAL_ID: terminal },
     calls: () =>
@@ -121,12 +168,22 @@ export function herdr(answers: Record<string, { code?: number; output?: string }
             .split('\n')
             .map((line) => JSON.parse(line) as string[])
         : [],
+    answer: (start, answer) => writeFileSync(answersFile, JSON.stringify(Object.assign(answers, { [start]: answer }))),
+    terminals: () => Object.values(window().terminals),
+    tabs: () => window().spaces.flatMap((space) => space.tabs),
+    set: (terminal, altered) => change((now) => Object.assign(now.terminals[terminal], altered)),
+    join: (tab, terminal) =>
+      change((now) => now.spaces.flatMap((space) => space.tabs).find((each) => each.id === tab)!.terminals.push(terminal)),
   };
 }
 
 /** The same, for a command that the test ends itself. */
 export function startFactory(cwd: string, ...args: string[]): ChildProcess {
-  return spawn(process.execPath, [script, ...args], { cwd, env, stdio: 'ignore' });
+  return startFactoryWith({}, cwd, ...args);
+}
+
+export function startFactoryWith(extra: NodeJS.ProcessEnv, cwd: string, ...args: string[]): ChildProcess {
+  return spawn(process.execPath, [script, ...args], { cwd, env: { ...env, ...extra }, stdio: 'ignore' });
 }
 
 /** Runs the script and fails the test, with what it said, if it does not succeed. */

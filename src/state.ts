@@ -46,8 +46,57 @@ export interface Approval {
 
 export type Approvals = Partial<Record<DocumentKind, Approval>>;
 
+export type TicketState = 'waiting' | 'ready' | 'running' | 'paused' | 'stopped' | 'held' | 'merged';
+
+export type Step = 'build' | 'deslop' | 'checks' | 'review' | 'merge';
+
+/** The session of an agent in a tab of its own. */
+export interface Session {
+  /** The session id of Claude Code, which the script chooses. */
+  id: string;
+  /** Null until Herdr has said it. */
+  terminal: string | null;
+  tab: string | null;
+  /** Set once its tab is closed or gone. */
+  closed: boolean;
+}
+
+/** A command of the script doing something for a Ticket that another must not do at the same time. */
+export interface Job {
+  kind: 'open' | 'checks' | 'merge' | 'close';
+  pid: number;
+}
+
+/** A Ticket of the approved breakdown, and where its Build stands. */
+export interface Ticket {
+  name: string;
+  title: string;
+  repo: string;
+  dependencies: string[];
+  provides: string[];
+  uses: string[];
+  state: TicketState;
+  /** Set while the Ticket is running, paused or stopped. */
+  step: Step | null;
+  job: Job | null;
+  sessions: { implementer?: Session };
+  /** What the Implementer handed over. */
+  report: { path: string; choices: string; at: string } | null;
+  /** Why the Ticket stays at its Step until somebody does something about it. */
+  failure: { reason: string; output: string } | null;
+  /** The commit whose checks passed, and the commit of the integration branch that is merged into it. */
+  checked: { base: string; commit: string } | null;
+  /** Which commit goes on top of which, recorded before the merge. */
+  merge: { onto: string; commit: string } | null;
+}
+
 export interface State {
   approvals: Approvals;
+  /** Set once the Build has started. */
+  build: { startedAt: string } | null;
+  /** The terminal of the Orchestrator, which last ran "build" or "next". */
+  orchestrator: string | null;
+  tickets: Ticket[];
   feature: string;
   repos: Repo[];
   /** The process that is running the commands of the repos, while one is. */

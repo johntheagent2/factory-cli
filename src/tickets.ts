@@ -24,7 +24,7 @@ function sections(lines: string[], depth: number): { heading: string; lines: str
 }
 
 /** The lines of the "##" section with this heading, in any case, or undefined when there is none. */
-const sectionOf = (markdown: string, heading: string) =>
+export const sectionOf = (markdown: string, heading: string) =>
   sections(markdown.split(/\r?\n/), 2).find((section) => section.heading.toLowerCase() === heading.toLowerCase())?.lines;
 
 /** Why the design cannot be approved as it reads. */

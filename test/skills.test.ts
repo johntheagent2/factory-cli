@@ -49,7 +49,7 @@ describe('the pinned skills', () => {
     expect(sources.map((source) => source.skill).sort()).toEqual(folders('skills').sort());
     expect(folders('upstream', 'originals').sort()).toEqual(copied.map((source) => source.skill).sort());
     expect(pinned.map((source) => source.skill)).toEqual(
-      expect.arrayContaining(['grill-with-docs', 'grilling', 'domain-modeling', 'research', 'to-spec']),
+      expect.arrayContaining(['grill-with-docs', 'grilling', 'domain-modeling', 'research', 'to-spec', 'tdd', 'diagnosing-bugs']),
     );
     expect(adapted.map((source) => source.skill).sort()).toEqual(['spec-comprehension', 'spec-zoom-out']);
 
@@ -102,8 +102,8 @@ function unknownNames(text: string): string[] {
   const all = (pattern: RegExp, within = text) => [...within.matchAll(pattern)].map((match) => match[1]!);
   const check = (names: string[], known: (name: string) => boolean) => unknown.push(...names.filter((name) => !known(name)));
 
-  // A command the user types: `/factory:name`. A slash inside a path or a tag is not one.
-  check(all(/(?<![\w.\/<>}$~*-])\/([a-z][a-z0-9-]*(?::[a-z0-9-]+)*)(?![\w\/:-]|\.\w)/g), (name) => own(name, skillNames));
+  // A command the user types: `/factory:name`. A slash inside a path, a tag or a single-quoted string is not one.
+  check(all(/(?<![\w.\/<>}$~*'-])\/([a-z][a-z0-9-]*(?::[a-z0-9-]+)*)(?![\w\/:-]|\.\w)/g), (name) => own(name, skillNames));
   check(all(/(?<![\w-])(factory:[a-z0-9-]+)/g), (name) => own(name, either));
   check(all(/[`"]([a-z][a-z0-9-]*:[a-z][a-z0-9-]*)[`"]/g), (name) => own(name, either));
   for (const line of text.split('\n').filter((each) => /\bSkill tool\b/.test(each))) {
@@ -152,7 +152,7 @@ describe('what the skills and agents name', () => {
   });
 
   it('leaves paths, tags and prose alone', () => {
-    const text = 'Put it in `docs/adr/` and/or src/<context>/docs/. </spec-template> Spin up a **background agent**.';
+    const text = 'Fetch \'/orders\'. Put it in `docs/adr/` and/or src/<context>/docs/. </spec-template> Spin up a **background agent**.';
     expect(unknownNames(text)).toEqual([]);
   });
 });
@@ -170,5 +170,24 @@ describe('the Goldfish', () => {
     for (const review of ['spec-comprehension', 'spec-zoom-out']) {
       expect(skill).toContain(`\${CLAUDE_PLUGIN_ROOT}/skills/${review}/SKILL.md`);
     }
+  });
+});
+
+describe('the Implementer', () => {
+  it('is on Sonnet at medium effort, works test-first with the pinned skills and reports through the script', () => {
+    const [, frontmatter, ...body] = read('agents', 'implementer.md').split('---\n');
+    expect(frontmatter).toContain('\nmodel: sonnet\n');
+    expect(frontmatter).toContain('\neffort: medium\n');
+    for (const each of ['factory:tdd', 'factory:diagnosing-bugs', '## Choices made alone']) {
+      expect(body.join('---\n')).toContain(each);
+    }
+  });
+});
+
+describe('the build skill', () => {
+  it('has only the script start agents, and is started by the user alone', () => {
+    const skill = read('skills', 'build', 'SKILL.md');
+    expect(skill).toContain('disable-model-invocation: true');
+    expect(skill).toContain('Never start an Implementer or a review yourself');
   });
 });
