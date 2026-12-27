@@ -6,7 +6,7 @@
 
 **Blocked by:** 10 (Deslop each Ticket), 11 (Review each Ticket), 12 (Raise a Blocker, stop who is affected, answer and resume)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A new Orchestrator goes on with the open tabs, which now report to it
 - [ ] An Implementer or Reviewer whose session ended is resumed with its context, and told that it was interrupted
