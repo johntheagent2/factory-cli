@@ -88,3 +88,27 @@ PreToolUse hooks also ran for the subagent's call, with its `agent_id`.
 ## Sending text to a session
 
 `hc send` from one agent's terminal to another wraps the text as `<hc from="t3y">...</hc>`. The agent reads it as a message, so a slash command sent this way does not run, and a skill that only the user may start is refused. A slash command given as the first message at launch does run, also together with `--resume`.
+
+## The guard's hook
+
+2026-12-27, for Ticket 07.
+
+From https://code.claude.com/docs/en/hooks.md:
+
+- "To block the action instead, set `"onFailure": "block"` on a `command`, `http`, or `mcp_tool` hook. Requires Claude Code v2.1.295 or later." A failure is "Can't start", "Exit code other than 0 or 2", "Timeout" or "Invalid output".
+- Without it, "On `PreToolUse`, a timed-out `command`, `http`, or `mcp_tool` hook doesn't block the tool call".
+- "**Exec form** runs when `args` is present. Claude Code resolves `command` as an executable on `PATH` and spawns it directly with `args` as the argument vector. There is no shell, so each `args` element is one argument exactly as written". "Absolute paths with spaces, such as `C:\Program Files\nodejs\node.exe`, are a single valid executable".
+- "**Blocking error**: your hook exits 2."
+- A hook with no matcher "activates on every occurrence of the event".
+- "Claude Code holds back hooks from every settings file ... until you accept the workspace trust dialog".
+
+From https://code.claude.com/docs/en/settings.md: "Settings precedence, highest first: managed settings, command line, project local, shared project, user."
+
+Tried by the Orchestrator of the plugin's own build in three real sessions with Claude Code 2.1.358:
+
+- The hook from a `--settings` file runs under `--setting-sources project`.
+- A hook that cannot start blocks every call, `Read` included.
+- The exec form works with these Windows paths.
+- `approve` stays under the "ask" rule with the hook in place.
+- With `GIT_ALLOW_PROTOCOL=none`, `git ls-remote` failed with "transport 'file' not allowed".
+- A report that mentions a push was written.

@@ -6,14 +6,23 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { plugin, reportsOf, worktreeOf } from './places.ts';
 import type { State, Ticket } from './state.ts';
 import { integrationBranchOf, ticketBranchOf } from './workspace.ts';
 
-export const plugin = join(import.meta.dirname, '..');
+export { plugin, reportsOf, worktreeOf };
 
-export const worktreeOf = (folder: string, ticket: string) => join(folder, 'worktrees', ticket);
-
-export const reportsOf = (folder: string, ticket: string) => join(folder, 'reports', ticket);
+/**
+ * The settings by which the guard checks every tool call of a session, also those of its subagents. The role and the
+ * Ticket are in the command line, so that nothing missing makes an agent the Orchestrator. Without a shell, so that no
+ * path needs quotes, and blocking when the hook fails or times out.
+ */
+export function guardSettings(folder: string, role: string, ticket?: string) {
+  const args = [join(plugin, 'src/factory.ts'), 'guard', role, ...(ticket ? [ticket] : []), '--in', folder];
+  const hook = { type: 'command', command: process.execPath, args, timeout: 30, onFailure: 'block' };
+  // A repo's own settings must not turn the guard off.
+  return { disableAllHooks: false, hooks: { PreToolUse: [{ hooks: [hook] }] } };
+}
 
 /** With forward slashes, and none at the end. */
 const forward = (path: string) => path.replaceAll('\\', '/').replace(/\/$/, '');
@@ -43,7 +52,9 @@ const rule = (tool: 'Read' | 'Edit', folder: string) =>
 /** The settings of a session, whose "env" says to a hook which session it is. */
 function settingsOf(folder: string, state: State, ticket: Ticket, role: string) {
   const readOnly = [join(folder, 'docs'), ...state.repos.map((repo) => join(folder, repo.name))];
+  const gitNetwork = state.repos.find((repo) => repo.name === ticket.repo)!.gitNetwork;
   return {
+    ...guardSettings(folder, role, ticket.name),
     autoMemoryEnabled: false,
     attribution: false,
     disableClaudeAiConnectors: true,
@@ -62,6 +73,8 @@ function settingsOf(folder: string, state: State, ticket: Ticket, role: string) 
       FACTORY_FOLDER: folder,
       FACTORY_ROLE: role,
       FACTORY_TICKET: ticket.name,
+      // No protocol is allowed, so git reaches no remote, also where the guard is passed.
+      ...(!gitNetwork && { GIT_ALLOW_PROTOCOL: 'none' }),
     },
   };
 }

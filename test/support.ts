@@ -177,6 +177,16 @@ export function herdr(answers: Record<string, Answer> = {}, terminal = 't1'): He
   };
 }
 
+/** The same, for a command that reads this on its input, as a hook does. */
+export function factoryFed(input: string, cwd: string, ...args: string[]): Promise<Result> {
+  return new Promise((done) => {
+    const child = execFile(process.execPath, [script, ...args], { cwd, env }, (_error, stdout, stderr) =>
+      done({ code: child.exitCode, stdout, stderr }),
+    );
+    child.stdin!.end(input);
+  });
+}
+
 /** The same, for a command that the test ends itself. */
 export function startFactory(cwd: string, ...args: string[]): ChildProcess {
   return startFactoryWith({}, cwd, ...args);
