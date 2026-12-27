@@ -1,5 +1,7 @@
 This is a Feature folder of the factory plugin: the documents of one Feature in `docs/`, a git repo of their own, with a clone of each repo beside them. The code repos get no files of the workflow.
 
+After `/factory:to-spec`, the next step is `/factory:goldfish spec`, which has the Spec reviewed and also brings it to the user for their approval.
+
 ## Agent skills
 
 ### Issue tracker

@@ -251,6 +251,19 @@ describe('the Goldfish', () => {
   });
 });
 
+describe('the approval of the Spec', () => {
+  it('is brought up by the Goldfish review, and given by the user in the conversation', () => {
+    const skill = read('skills', 'goldfish', 'SKILL.md');
+    for (const each of ['src/factory.ts" <command>', '`show spec`', '`approve spec <fingerprint>`', 'only when the user says so', 'This does not approve anything.']) {
+      expect(skill).toContain(each);
+    }
+  });
+
+  it('is pointed to by the Feature folder, as the pinned to-spec ends without a next step', () => {
+    expect(read('src', 'layout', 'CLAUDE.md')).toMatch(/^After `\/factory:to-spec`.*`\/factory:goldfish spec`.*approval/m);
+  });
+});
+
 describe('the Implementer', () => {
   it('is on Sonnet at medium effort, works test-first with the pinned skills and reports through the script', () => {
     const [, frontmatter, ...body] = read('agents', 'implementer.md').split('---\n');
