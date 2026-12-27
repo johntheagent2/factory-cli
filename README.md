@@ -2,9 +2,18 @@
 
 A private Claude Code plugin that takes a Feature from an idea to reviewed code in the terminal. What it is to become is in `.scratch/factory-cli/spec.md`; this file describes what is built.
 
+**New to it? Start with the [user guide](docs/user-guide.md).**
+
 It needs Windows, Node 22.18 or later, git and Herdr. It has no runtime dependencies and no build.
 
-To try it in one session: `claude --plugin-dir <this folder>`.
+To try it in one session: `claude --plugin-dir <this folder>`. To install it for good, this folder is a marketplace of its own (`.claude-plugin/marketplace.json`):
+
+```
+claude plugin marketplace add <this folder>
+claude plugin install factory@factory-cli
+```
+
+Its skills and agents are then in every session, and no hook or rule with them. The sessions in tabs are started with `--setting-sources project` and `--plugin-dir`, so they have the plugin once.
 
 ## Skills
 
@@ -81,7 +90,7 @@ By hand for `archify`: put all new files in `skills/archify/` with the changes o
 
 It does nothing while `skills/` or `upstream/` have uncommitted changes, when an original cannot be fetched, or before `npm install`. When the skill tests fail on the result it offers no commit: update the other skills by name, and that one by hand.
 
-**The installed plugin** is read from this folder when it was installed from a marketplace that is this folder, or loaded with `--plugin-dir`. It has the update in the next session, or after `/reload-plugins`.
+**The installed plugin** is read from this folder when it was installed from a marketplace that is this folder, or loaded with `--plugin-dir`. It has the update, also one by `git pull`, in the next session, or after `/reload-plugins`; `claude plugin update` has nothing to do. So the path of the script, which a Feature folder holds in its settings and sessions, stays the same through updating and removing the plugin. Add the marketplace by its folder only: from a git address Claude Code runs a copy in a folder named by its version, which an update or removal would take from under a Feature.
 
 ## The script
 

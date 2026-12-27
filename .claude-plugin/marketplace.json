@@ -1,0 +1,14 @@
+{
+  "name": "factory-cli",
+  "description": "The factory plugin, installed from this folder.",
+  "owner": {
+    "name": "factory-cli"
+  },
+  "plugins": [
+    {
+      "name": "factory",
+      "source": "./",
+      "description": "The software factory from the terminal: Spec, design, Tickets and Build, with the user's approvals."
+    }
+  ]
+}
