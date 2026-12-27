@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -25,6 +26,26 @@ const patch = `diff --git a/SKILL.md b/SKILL.md
 
  one
 `;
+
+const bigPatch = patch.replace('name: patched', 'name: big');
+
+const sha = (content: string) => createHash('sha256').update(content).digest('hex');
+
+/** The `digest` of an original with these files, as `sources.json` records it. */
+const digestOf = (files: Record<string, string>) =>
+  sha(
+    Object.keys(files)
+      .sort()
+      .map((file) => `${file}\0${sha(files[file]!)}\n`)
+      .join(''),
+  );
+
+/** A skill of which only the files that the patch touches are kept as originals. */
+const big = {
+  'SKILL.md': text('big'),
+  'data/table.txt': 'A table.\n',
+  'package.json': '{ "version": "3.0.0" }\n',
+};
 
 /** The skill tests of the small plugin, standing in for the plugin's own. */
 const skillTests = `import { readdirSync, readFileSync } from 'node:fs';
@@ -55,9 +76,10 @@ const originals: Record<string, string> = {
   'skills/patched/SKILL.md': text('patched'),
   'agents/review.md': text('review'),
   'standards/standard.md': 'The standard.\n',
+  ...Object.fromEntries(Object.entries(big).map(([file, content]) => [`skills/big/${file}`, content])),
 };
 
-/** A repo of originals reached as acme/tools on GitHub, and a plugin that copied three skills from it. */
+/** A repo of originals reached as acme/tools on GitHub, and a plugin that copied four skills from it. */
 function world(): World {
   const hub = tempDir();
   const { remote, checkout } = repo('tools', {
@@ -99,6 +121,12 @@ function world(): World {
         source('plain', 'skills/plain'),
         source('patched', 'skills/patched', { change: 'It calls factory:plain.' }),
         source('review', 'agents/review.md', { also: ['standards/standard.md'], adapted: true }),
+        source('big', 'skills/big', {
+          version: '3.0.0',
+          originals: 'changed files',
+          digest: digestOf(big),
+          change: 'It calls factory:plain.',
+        }),
         { skill: 'own', origin: "the plugin's own" },
       ],
       null,
@@ -114,6 +142,11 @@ function world(): World {
     'skills/plain/SKILL.md': originals['skills/plain/SKILL.md']!,
     'skills/plain/extra/NOTES.md': originals['skills/plain/extra/NOTES.md']!,
     'skills/patched/SKILL.md': changedHere(originals['skills/patched/SKILL.md']!),
+    'upstream/changes/big.patch': bigPatch,
+    'upstream/originals/big/SKILL.md': big['SKILL.md'],
+    'skills/big/SKILL.md': changedHere(big['SKILL.md']),
+    'skills/big/data/table.txt': big['data/table.txt'],
+    'skills/big/package.json': big['package.json'],
     'skills/review/SKILL.md': 'Adapted review.\n',
     'skills/own/SKILL.md': 'Our own.\n',
   };
@@ -270,6 +303,49 @@ describe('an update', () => {
     expect(out).not.toContain('Commit this?');
     expect(snapshot(w)).toEqual(before);
     expect(readdirSync(join(root, 'node_modules')).length).toBeGreaterThan(0);
+  });
+});
+
+describe('a skill of which only the changed files are kept as originals', () => {
+  it('takes all files of the new original, keeps those the patch touches, and records their digest and version', async () => {
+    const w = world();
+    const after = {
+      'SKILL.md': text('big', 'A better last line.'),
+      'more.txt': 'More.\n',
+      'package.json': '{ "version": "3.1.0" }\n',
+    };
+    const tip = publish(w, {
+      'skills/big/SKILL.md': after['SKILL.md'],
+      'skills/big/data/table.txt': null,
+      'skills/big/more.txt': after['more.txt'],
+      'skills/big/package.json': after['package.json'],
+    });
+
+    const { code, out } = await update(w, ['big'], 'y\n');
+
+    expect(code, out).toBe(0);
+    expect(git(w.plugin, 'status', '--porcelain')).toBe('');
+    expect(read(w, 'skills/big/SKILL.md')).toBe(changedHere(after['SKILL.md']));
+    expect(read(w, 'skills/big/more.txt')).toBe(after['more.txt']);
+    expect(existsSync(join(w.plugin, 'skills/big/data'))).toBe(false);
+    expect(readdirSync(join(w.plugin, 'upstream/originals/big'))).toEqual(['SKILL.md']);
+    expect(read(w, 'upstream/originals/big/SKILL.md')).toBe(after['SKILL.md']);
+    expect(sourceOf(w, 'big')).toMatchObject({ commit: tip, version: '3.1.0', digest: digestOf(after) });
+  });
+
+  it('is left as it was when a file that the patch does not touch was changed here', async () => {
+    const w = world();
+    write(w.plugin, 'skills/big/data/table.txt', 'My table.\n');
+    commit(w.plugin, 'Changed by hand');
+    publish(w, { 'skills/big/SKILL.md': text('big', 'New.') });
+    const before = snapshot(w);
+
+    const { code, out } = await update(w, ['big'], 'y\n');
+
+    expect(code, out).toBe(0);
+    expect(out).toContain('big: skills/big/ differs from its original in more than the patch');
+    expect(out).not.toContain('Commit this?');
+    expect(snapshot(w)).toEqual(before);
   });
 });
 

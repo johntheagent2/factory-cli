@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -21,6 +22,9 @@ interface Source {
   change?: string;
   /** Too different from the original for a patch. */
   adapted?: boolean;
+  /** Only the files that the patch touches are kept as originals, and `digest` names all of the original. */
+  originals?: 'changed files';
+  digest?: string;
   /** Set instead of all the above for a skill that is the plugin's own. */
   origin?: string;
 }
@@ -44,14 +48,44 @@ const contents = (folder: string) => Object.fromEntries(files(folder).map((file)
 
 const patchOf = (skill: string) => inPlugin('upstream', 'changes', `${skill}.patch`);
 
+/** The files a patch touches. */
+const touchedBy = (skill: string) =>
+  [...readFileSync(patchOf(skill), 'utf8').matchAll(/^diff --git a\/(.+?) b\//gm)].map((match) => match[1]!).sort();
+
+/** Names all files and their content, as `upkeep/update-skills.ts` records it. */
+const digestOf = (all: Record<string, Buffer>) =>
+  createHash('sha256')
+    .update(
+      Object.keys(all)
+        .sort()
+        .map((file) => `${file}\0${createHash('sha256').update(all[file]!).digest('hex')}\n`)
+        .join(''),
+    )
+    .digest('hex');
+
 describe('the pinned skills', () => {
   it('are the ones this plugin has, each listed once with where it came from', () => {
     expect(sources.map((source) => source.skill).sort()).toEqual(folders('skills').sort());
     expect(folders('upstream', 'originals').sort()).toEqual(copied.map((source) => source.skill).sort());
     expect(pinned.map((source) => source.skill)).toEqual(
-      expect.arrayContaining(['grill-with-docs', 'grilling', 'domain-modeling', 'research', 'to-spec']),
+      expect.arrayContaining([
+        'grill-with-docs',
+        'grilling',
+        'domain-modeling',
+        'research',
+        'to-spec',
+        'codebase-design',
+        'to-tickets',
+        'humanizer',
+        'archify',
+      ]),
     );
-    expect(adapted.map((source) => source.skill).sort()).toEqual(['spec-comprehension', 'spec-zoom-out']);
+    expect(adapted.map((source) => source.skill).sort()).toEqual([
+      'breakdown-readiness',
+      'design-risks',
+      'spec-comprehension',
+      'spec-zoom-out',
+    ]);
 
     for (const { skill, repo, path, commit, version, licence, licenceFile, change, also = [] } of copied) {
       expect(repo, skill).toMatch(/^[\w-]+\/[\w-]+$/);
@@ -68,7 +102,7 @@ describe('the pinned skills', () => {
     }
   });
 
-  it.each(pinned)('$skill: the original with the changes gives the skill in use, byte for byte', ({ skill, change }) => {
+  it.each(pinned.filter((source) => !source.originals))('$skill: the original with the changes gives the skill in use, byte for byte', ({ skill, change }) => {
     const copy = tempDir();
     cpSync(inPlugin('upstream', 'originals', skill), copy, { recursive: true });
     const changed = existsSync(patchOf(skill));
@@ -78,11 +112,40 @@ describe('the pinned skills', () => {
     expect(change === 'Nothing.', 'only a skill with a patch is listed as changed').toBe(!changed);
   });
 
+  it.each(pinned.filter((source) => source.originals))(
+    '$skill: the originals of the changed files with the changes, and the other files as they came, are the skill in use',
+    ({ skill, digest, originals }) => {
+      const kept = inPlugin('upstream', 'originals', skill);
+      const copy = tempDir();
+      cpSync(kept, copy, { recursive: true });
+      git(copy, 'apply', patchOf(skill));
+      const inUse = contents(inPlugin('skills', skill));
+
+      expect(originals).toBe('changed files');
+      expect(files(kept), 'only the files that the patch touches are kept').toEqual(touchedBy(skill));
+      for (const [file, content] of Object.entries(contents(copy))) expect(inUse[file], file).toEqual(content);
+      expect(digestOf({ ...inUse, ...contents(kept) }), 'a file that the patch does not touch was changed').toBe(digest);
+    },
+  );
+
   it('keep a patch only for a skill that has one', () => {
     const patches = existsSync(inPlugin('upstream', 'changes')) ? folders('upstream', 'changes') : [];
     expect(patches.filter((patch) => !pinned.some(({ skill }) => patch === `${skill}.patch`))).toEqual([]);
   });
 });
+
+/**
+ * What the heuristic below takes for a name in the documentation of `archify`, which is not patched for it: paths,
+ * field names and the like. Its SKILL.md has no such exception.
+ */
+const notNames: Record<string, string[]> = {
+  'skills/archify/': [
+    'analyze', 'auto:wrap', 'check:python', 'checkout', 'hostname:port', 'legacy', 'path', 'path:line',
+    'path:start-end', 'require', 'severity', 'task', 'tmp',
+  ],
+};
+const exceptionsFor = (path: string) =>
+  path.endsWith('/SKILL.md') ? [] : Object.entries(notNames).flatMap(([folder, names]) => (path.startsWith(folder) ? names : []));
 
 /** The agents that every Claude Code has, with nothing installed. */
 const builtInAgents = ['general-purpose', 'Explore', 'Plan'];
@@ -128,7 +191,8 @@ describe('what the skills and agents name', () => {
   );
 
   it.each(texts)('%s names nothing the plugin does not have', (path) => {
-    expect(unknownNames(read(path))).toEqual([]);
+    const except = exceptionsFor(path);
+    expect(unknownNames(read(path)).filter((name) => !except.includes(name))).toEqual([]);
   });
 
   it('finds the calls that were changed in the originals', () => {
@@ -137,6 +201,8 @@ describe('what the skills and agents name', () => {
       'grilling',
       'domain-modeling',
     ]);
+    expect(unknownNames(read('upstream', 'originals', 'to-tickets', 'SKILL.md'))).toEqual(['setup-matt-pocock-skills']);
+    expect(unknownNames(read('upstream', 'originals', 'archify', 'SKILL.md'))).toEqual(['archify-pr']);
   });
 
   it.each([
@@ -168,6 +234,13 @@ describe('the Goldfish', () => {
   it('reviews the Spec for comprehension and zoom-out', () => {
     const skill = read('skills', 'goldfish', 'SKILL.md');
     for (const review of ['spec-comprehension', 'spec-zoom-out']) {
+      expect(skill).toContain(`\${CLAUDE_PLUGIN_ROOT}/skills/${review}/SKILL.md`);
+    }
+  });
+
+  it('reviews the design for risks and the breakdown for readiness', () => {
+    const skill = read('skills', 'goldfish', 'SKILL.md');
+    for (const review of ['design-risks', 'breakdown-readiness']) {
       expect(skill).toContain(`\${CLAUDE_PLUGIN_ROOT}/skills/${review}/SKILL.md`);
     }
   });

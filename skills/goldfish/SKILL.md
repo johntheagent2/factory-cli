@@ -1,7 +1,7 @@
 ---
 name: goldfish
-description: Have fresh agents that never saw the conversation review the Spec of a Feature, then settle each of their findings with the user told. Use when the Spec has been written and before the user approves it.
-argument-hint: <document>
+description: Have fresh agents that never saw the conversation review the Spec, the design or the Tickets of a Feature, then settle each of their findings with the user told. Use when one of them has been written and before the user approves it.
+argument-hint: "[spec | design | breakdown]"
 ---
 
 # Goldfish review
@@ -10,22 +10,30 @@ Document: $ARGUMENTS
 
 ## 1. Find the document
 
-The Spec, `docs/spec.md` of the Feature folder, is the only document that has reviews so far. It is meant when none is named. For the design, the Tickets or any other document, say that there is no review for it yet, and stop.
+| Document | In the Feature folder | Written by |
+|---|---|---|
+| Spec | `docs/spec.md` | `/factory:to-spec` |
+| design | `docs/design.md`, with its diagrams in `docs/design/` | `/factory:design` |
+| breakdown | the Tickets, `docs/issues/*.md` | `/factory:to-tickets` |
 
-If there is no Spec, say that `/factory:to-spec` writes one, and stop.
+When none is named, take the breakdown if there are Tickets, else the design if there is one, else the Spec. For any other document, say that there is no review for it, and stop. If the named one, or one it rests on (the design rests on the Spec, the breakdown on both), is missing, say which skill writes it, and stop.
 
-Done when you have the full path of the Spec.
+Done when you have the full paths of the document and of those it rests on.
 
-## 2. Start the two reviews
+## 2. Start the reviews
 
-| Review | Instructions |
-|---|---|
-| Comprehension | `${CLAUDE_PLUGIN_ROOT}/skills/spec-comprehension/SKILL.md` |
-| Zoom out | `${CLAUDE_PLUGIN_ROOT}/skills/spec-zoom-out/SKILL.md` |
+| Document | Review | Instructions |
+|---|---|---|
+| Spec | Comprehension | `${CLAUDE_PLUGIN_ROOT}/skills/spec-comprehension/SKILL.md` |
+| Spec | Zoom out | `${CLAUDE_PLUGIN_ROOT}/skills/spec-zoom-out/SKILL.md` |
+| design | Risks | `${CLAUDE_PLUGIN_ROOT}/skills/design-risks/SKILL.md` |
+| breakdown | Readiness | `${CLAUDE_PLUGIN_ROOT}/skills/breakdown-readiness/SKILL.md` |
 
-Start one fresh subagent for each review with `subagent_type: "factory:goldfish"`, both in the same message so that they run at the same time.
+Start one fresh subagent for each review of the document with `subagent_type: "factory:goldfish"`, all in the same message so that they run at the same time.
 
-**A Goldfish is given nothing of the conversation.** Its message is these lines filled in with full paths, and not one word more: no summary, no intent, nothing that was decided, nothing to look out for. What the Spec does not say for itself is what the review is there to find.
+**A Goldfish is given nothing of the conversation.** Its message is these lines filled in with full paths, and not one word more: no summary, no intent, nothing that was decided, nothing to look out for. What the document does not say for itself is what the review is there to find.
+
+For the Spec:
 
 ```
 Your review instructions: <path from the table>
@@ -34,13 +42,36 @@ Glossary: <path of docs/GLOSSARY.md, or "none">
 Clones of the repos: <path of each clone>
 ```
 
+For the design:
+
+```
+Your review instructions: <path from the table>
+Document to review: <path of docs/design.md>
+Spec: <path of the Spec>
+Glossary: <path of docs/GLOSSARY.md, or "none">
+Clones of the repos: <path of each clone>
+```
+
+For the breakdown:
+
+```
+Your review instructions: <path from the table>
+Documents to review: <path of each Ticket>
+Spec: <path of the Spec>
+Design: <path of docs/design.md>
+Glossary: <path of docs/GLOSSARY.md, or "none">
+Clones of the repos: <path of each clone>
+```
+
 The clones are the folders in the Feature folder that are git clones of the repos. `docs/` and `worktrees/` are not.
 
-Done when both have answered. If one fails, start it again the same way. Do not do its review yourself.
+Done when every review has answered. If one fails, start it again the same way. Do not do its review yourself.
 
 ## 3. Settle every finding
 
-Number the findings of both reviews through. Take each one in turn: change the Spec, or leave it and write down why. Check a finding against the Spec and the clones before you act on it. When it takes a decision that the user has not made, ask them.
+Number the findings of all reviews through. Take each one in turn: change the document, or leave it and write down why. Check a finding against the documents and the clones before you act on it. When it takes a decision that the user has not made, ask them.
+
+A finding about the design or the Tickets may show that an earlier document is wrong or silent. Changing an approved one makes its approval lapse, so ask the user first.
 
 Done when every number has a change or a reason.
 
@@ -51,6 +82,6 @@ Show one table with a row for every finding, also the ones that say the same twi
 | # | Review | Finding | Taken up | Why not |
 |---|---|---|---|---|
 
-Say for a review that had no findings that it had none.
+Say for a review that had no findings that it had none. For the readiness review, also say for each Ticket whether it can be built without guessing, as it stands after your changes.
 
-This does not approve the Spec. Approving is the user's own step.
+This does not approve anything. Approving is the user's own step.
