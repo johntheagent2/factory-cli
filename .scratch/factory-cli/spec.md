@@ -219,7 +219,7 @@ The factory's prompts for the Implementer, deslop, the design and the drafting o
 
 - There are five: Spec, design, breakdown, each Amendment, and each repo's final diff.
 - An approval records the commit it was given for. Before the Build, a changed document needs its approval again, and so do the later ones that rest on it. During the Build, approving an Amendment approves the new Baseline as a whole. If a document changes in any other way, nothing starts or merges until it is approved again or put back. For a final diff, a change of the diff's content makes it lapse.
-- The script's approval commands are under an "ask" permission rule in the Feature folder, so that Claude Code asks the user in every permission mode. So are the other decisions of the user: the answer that settles a Blocker, the roles and commands of the repos, and starting a Ticket over. The guard refuses all of them in every other session of the workflow.
+- The script's approval commands are under an "ask" permission rule in the Feature folder, so that Claude Code asks the user in every permission mode. So are the other decisions of the user: the answer that settles a Blocker, the roles and commands of the repos, and starting a Ticket over. The rule matches the command anywhere in a line, because one that starts with the program is passed by `bash -c "..."`. The guard refuses all of them in every other session of the workflow.
 - Approving a document commits exactly what the user was shown.
 
 ### Life of a Ticket
@@ -251,7 +251,9 @@ At most three Tickets are under way at once, which also limits the Reviewers. A 
 - Agents report through the script, never by prose that somebody has to interpret. They write the text of a report to a folder kept for that Ticket's reports and give the script its path. Text inside a shell command would be read by the guard as commands: a finding that mentions `git push` is refused by the factory's guard.
 - The script sends the Orchestrator one line, so that it wakes up. That line can be lost while the Orchestrator waits at a prompt, so it runs `next` after every decision of the user.
 - While agents work, the Orchestrator waits in the background for news from Herdr. The script's status names every session that is stuck at a prompt, has failed or has ended.
-- The script starts sessions with `hc`, set to outlive the Orchestrator and labelled with the Herdr space, which gives each a tab there. `herdr-app` is used to find the space and to close tabs.
+- The script starts sessions with `hc`, set to outlive the Orchestrator and labelled with the Herdr space, which gives each a tab there. `herdr-app` is used to find the space, and to name and close tabs.
+- Claude Code asks once for each clone whether to trust it, in the first session in one of its worktrees. The script does not answer for the user. It reports the tab as waiting for them, and the session carries on with its first message after the answer.
+- Every session carries a label of its Feature. An Orchestrator that replaced another is not told about the sessions the first one started, so it follows them by that label.
 - The script closes only tabs it opened, and not one that holds a terminal it did not start.
 
 ### Blockers and Amendments
@@ -339,7 +341,7 @@ At most three Tickets are under way at once, which also limits the Reviewers. A 
 
 ### To confirm early
 
-The design rests on these, and the documentation does not settle them. The first Tickets that touch them should try them for real:
+The design rests on these, and the documentation does not settle them. Ticket 01 tried them on 2026-12-27; `docs/research/herdr-and-claude-code.md` has what was seen. All hold, except that 3 needs a rule that matches anywhere in the line, and that for 6 Claude Code does ask, once for each clone:
 
 1. A tab opened with a label takes no focus, and a session set to outlive the Orchestrator still tells it when it is stuck, fails or ends. The manuals describe the label, the option and the news, but not all three together.
 2. Settings in the Feature folder do not reach sessions in the clones and worktrees below it, or do no harm there.
