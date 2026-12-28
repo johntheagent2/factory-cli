@@ -1,0 +1,173 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "A Blocker, from the problem to the go-ahead",
+    "locale": "en",
+    "output": "blocker.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "emphasis": {
+          "label": "your approval"
+        },
+        "security": {
+          "label": "stop"
+        },
+        "dashed": {
+          "label": "one-line notice"
+        },
+        "return": {
+          "label": "reply"
+        },
+        "default": {
+          "label": "message"
+        }
+      }
+    }
+  },
+  "participants": [
+    {
+      "id": "a",
+      "type": "frontend",
+      "icon": "bot",
+      "label": "Implementer",
+      "sublabel": "found the problem"
+    },
+    {
+      "id": "b",
+      "type": "frontend",
+      "icon": "bot",
+      "label": "Other agents",
+      "sublabel": "affected Tickets"
+    },
+    {
+      "id": "s",
+      "type": "backend",
+      "icon": "terminal",
+      "label": "Script",
+      "sublabel": "holds the state"
+    },
+    {
+      "id": "o",
+      "type": "frontend",
+      "icon": "bot",
+      "label": "Orchestrator",
+      "sublabel": "your session"
+    },
+    {
+      "id": "u",
+      "type": "external",
+      "icon": "person",
+      "label": "You",
+      "sublabel": "decide"
+    }
+  ],
+  "segments": [
+    {
+      "from": 150,
+      "to": 280,
+      "label": "Stop"
+    },
+    {
+      "from": 290,
+      "to": 470,
+      "label": "Decide"
+    },
+    {
+      "from": 480,
+      "to": 590,
+      "label": "Go on"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m1",
+      "from": "a",
+      "to": "s",
+      "y": 180,
+      "label": "raise-blocker",
+      "variant": "security"
+    },
+    {
+      "id": "m2",
+      "from": "s",
+      "to": "b",
+      "y": 212,
+      "label": "interrupt",
+      "variant": "security"
+    },
+    {
+      "id": "m3",
+      "from": "s",
+      "to": "o",
+      "y": 244,
+      "label": "a Blocker is open",
+      "variant": "dashed"
+    },
+    {
+      "id": "m4",
+      "from": "o",
+      "to": "u",
+      "y": 320,
+      "label": "evidence, options",
+      "variant": "default"
+    },
+    {
+      "id": "m5",
+      "from": "u",
+      "to": "o",
+      "y": 350,
+      "label": "your choice",
+      "variant": "return"
+    },
+    {
+      "id": "m6",
+      "from": "o",
+      "to": "s",
+      "y": 380,
+      "label": "propose-amendment",
+      "variant": "default"
+    },
+    {
+      "id": "m7",
+      "from": "s",
+      "to": "o",
+      "y": 410,
+      "label": "exact difference",
+      "variant": "return"
+    },
+    {
+      "id": "m8",
+      "from": "o",
+      "to": "u",
+      "y": 440,
+      "label": "may this change?",
+      "variant": "default"
+    },
+    {
+      "id": "m9",
+      "from": "u",
+      "to": "s",
+      "y": 510,
+      "label": "approve amendment, confirmed by you",
+      "variant": "emphasis"
+    },
+    {
+      "id": "m10",
+      "from": "s",
+      "to": "a",
+      "y": 540,
+      "label": "answer + what changed",
+      "variant": "default"
+    },
+    {
+      "id": "m11",
+      "from": "s",
+      "to": "b",
+      "y": 570,
+      "label": "the same",
+      "variant": "default"
+    }
+  ]
+}

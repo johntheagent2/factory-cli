@@ -1,0 +1,256 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "layout": {
+    "mode": "auto"
+  },
+  "meta": {
+    "title": "From an idea to a pull request",
+    "locale": "en",
+    "output": "feature-flow.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "backend": {
+          "label": "Agents write"
+        },
+        "messagebus": {
+          "label": "Script runs"
+        },
+        "external": {
+          "label": "You decide"
+        },
+        "security": {
+          "label": "Problem"
+        }
+      }
+    }
+  },
+  "lanes": [
+    {
+      "id": "work",
+      "label": "Agents and script"
+    },
+    {
+      "id": "you",
+      "label": "You"
+    },
+    {
+      "id": "ex",
+      "label": "When the plan is wrong",
+      "variant": "exception"
+    }
+  ],
+  "mainPath": [
+    "setup",
+    "commands",
+    "spec",
+    "okspec",
+    "design",
+    "okdesign",
+    "tickets",
+    "oktickets",
+    "build",
+    "okdiff",
+    "push",
+    "pr"
+  ],
+  "nodes": [
+    {
+      "id": "setup",
+      "lane": "work",
+      "col": 0,
+      "type": "messagebus",
+      "label": "Set up",
+      "sublabel": "clone repos"
+    },
+    {
+      "id": "commands",
+      "lane": "you",
+      "col": 0,
+      "type": "external",
+      "label": "Confirm repos",
+      "sublabel": "roles + commands"
+    },
+    {
+      "id": "spec",
+      "lane": "work",
+      "col": 1,
+      "type": "backend",
+      "label": "Spec",
+      "sublabel": "interview + review"
+    },
+    {
+      "id": "okspec",
+      "lane": "you",
+      "col": 1,
+      "type": "external",
+      "label": "Approve Spec"
+    },
+    {
+      "id": "design",
+      "lane": "work",
+      "col": 2,
+      "type": "backend",
+      "label": "Design",
+      "sublabel": "Contracts + review"
+    },
+    {
+      "id": "okdesign",
+      "lane": "you",
+      "col": 2,
+      "type": "external",
+      "label": "Approve design"
+    },
+    {
+      "id": "tickets",
+      "lane": "work",
+      "col": 3,
+      "type": "backend",
+      "label": "Tickets",
+      "sublabel": "split + review"
+    },
+    {
+      "id": "oktickets",
+      "lane": "you",
+      "col": 3,
+      "type": "external",
+      "label": "Approve Tickets"
+    },
+    {
+      "id": "build",
+      "lane": "work",
+      "col": 4,
+      "type": "backend",
+      "label": "Build",
+      "sublabel": "3 Tickets at once"
+    },
+    {
+      "id": "okdiff",
+      "lane": "you",
+      "col": 4,
+      "type": "external",
+      "label": "Approve diffs",
+      "sublabel": "one for each repo"
+    },
+    {
+      "id": "push",
+      "lane": "work",
+      "col": 5,
+      "type": "messagebus",
+      "label": "Land",
+      "sublabel": "push a branch"
+    },
+    {
+      "id": "pr",
+      "lane": "you",
+      "col": 5,
+      "type": "external",
+      "label": "Open the PR",
+      "sublabel": "and merge it"
+    },
+    {
+      "id": "blocker",
+      "lane": "ex",
+      "col": 4,
+      "type": "security",
+      "label": "Blocker",
+      "sublabel": "you answer or amend"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "setup",
+      "to": "commands",
+      "label": "propose",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e2",
+      "from": "commands",
+      "to": "spec",
+      "label": "tests pass",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e3",
+      "from": "spec",
+      "to": "okspec",
+      "label": "read",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e4",
+      "from": "okspec",
+      "to": "design",
+      "label": "yes",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e5",
+      "from": "design",
+      "to": "okdesign",
+      "label": "read",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e6",
+      "from": "okdesign",
+      "to": "tickets",
+      "label": "yes",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e7",
+      "from": "tickets",
+      "to": "oktickets",
+      "label": "read",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e8",
+      "from": "oktickets",
+      "to": "build",
+      "label": "yes",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e9",
+      "from": "build",
+      "to": "okdiff",
+      "label": "all merged",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e10",
+      "from": "okdiff",
+      "to": "push",
+      "label": "yes",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e11",
+      "from": "push",
+      "to": "pr",
+      "label": "PR text",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e12",
+      "from": "build",
+      "to": "blocker",
+      "label": "cannot go on",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e13",
+      "from": "blocker",
+      "to": "build",
+      "label": "settled",
+      "variant": "dashed",
+      "role": "return"
+    }
+  ]
+}

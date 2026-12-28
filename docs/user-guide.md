@@ -6,7 +6,22 @@ factory is a Claude Code plugin. A **plugin** adds commands to Claude Code. This
 
 A **Feature** is one change. The examples here are a small one called `cents`, on two repos, `store` and `shop`. Their output is what the plugin's script printed, with `...` where it is shortened. The agents in that run were played by hand, so what Claude says to you is described here and not quoted.
 
-The [README](../README.md) has the exact rules and limits.
+For how it works inside, please refer to the [detailed design](detailed-design.md).
+
+## The flow at a glance
+
+![Each stage of a Feature ends with something you approve: the repos, the Spec, the design, the Tickets, the final diffs. A Blocker interrupts the Build until you settle it.](diagrams/feature-flow.svg)
+
+| Step | You type | You decide | You then have |
+|---|---|---|---|
+| [1. Set up](#1-set-up-the-feature) | `/factory:init` | which repos may change, and their commands | a Feature folder with a clone of each repo |
+| [2. Interview](#2-be-interviewed) | `/factory:grill-with-docs` | the answers | agreed terms and decisions |
+| [3. Spec](#3-approve-the-spec) | `/factory:to-spec`, `/factory:goldfish spec` | whether this is what you want | an approved Spec |
+| [4. Design](#4-approve-the-design) | `/factory:design` | whether this is how to build it | an approved design |
+| [5. Tickets](#5-approve-the-tickets) | `/factory:to-tickets` | whether the split is right | an approved breakdown |
+| [6. Build](#6-build) | `/factory:build` | [the Blockers](#8-answer-a-blocker) that come up | every Ticket built, checked, reviewed and merged |
+| [9. Final diffs](#9-approve-the-final-diffs) | your answer | whether each diff is good | approved diffs |
+| [10. Landing](#10-land-it-and-open-the-pull-requests) | your answer | the names of the branches | pushed branches and PR texts |
 
 ## Prerequisites
 
@@ -469,6 +484,29 @@ Ask Claude to put it right.
 
 **A Ticket still fails its checks after three fixes.** It becomes a Blocker, and you settle it as in step 8.
 
+## Commands
+
+You type the skills. Claude runs the script's commands for you, and Claude Code asks you to confirm those marked with a star.
+
+| To | Command of the script |
+|---|---|
+| see where everything stands | `status` |
+| read a document with its fingerprint, and approve it * | `show spec`, `approve spec`. The other two are `show design` and `show breakdown` |
+| set what a repo's commands are *, and try them | `confirm-repo`, `prove` |
+| start or carry on the Build, and do all that is due | `build`, `next` |
+| halt the Build, and go on | `pause`, `resume` |
+| read a Blocker, and settle it with an answer * | `blocker`, `answer` |
+| settle it with a change to the documents * | `draft-amendment`, `propose-amendment`, `approve amendment` |
+| drop that change | `reject-amendment` |
+| build a Ticket anew * | `start-over` |
+| read a repo's final diff, and approve it * | `show final`, `approve final` |
+| ask for changes to it | `send-back` |
+| take in the main branch, and push * | `catch-up`, `land-repo` |
+
+To run one yourself, use a terminal in the Feature folder: `node C:\work\factory-cli\src\factory.ts status`. Without a command, it lists them all.
+
+The skill `/factory:research` reads up on a question and keeps its notes in `docs\research\`.
+
 ## What it does not do
 
 - **No security review.** Nothing here looks for security faults. Review for them yourself.
@@ -478,3 +516,5 @@ Ask Claude to put it right.
 - It does not test one repo against another repo's unpublished package.
 - It cannot add a repo to a Feature that is set up. Make a new Feature.
 - It does not wait for your plan's limit to reset. Resume the Build yourself.
+
+The detailed design has the [full list](detailed-design.md#current-limitations).
