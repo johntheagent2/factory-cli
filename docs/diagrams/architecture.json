@@ -1,0 +1,184 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "layout": {
+    "mode": "auto"
+  },
+  "meta": {
+    "title": "Who does what in a Feature",
+    "locale": "en",
+    "output": "architecture.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "backend": {
+          "label": "Program"
+        },
+        "frontend": {
+          "label": "Claude session"
+        },
+        "database": {
+          "label": "Files and git"
+        },
+        "security": {
+          "label": "Guard"
+        },
+        "external": {
+          "label": "Person"
+        },
+        "cloud": {
+          "label": "Remote"
+        }
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "user",
+      "type": "external",
+      "icon": "person",
+      "label": "You",
+      "sublabel": "decide and approve"
+    },
+    {
+      "id": "orch",
+      "type": "frontend",
+      "icon": "bot",
+      "label": "Orchestrator",
+      "sublabel": "Claude in your tab"
+    },
+    {
+      "id": "sub",
+      "type": "frontend",
+      "icon": "eye",
+      "label": "Goldfish, Impact check",
+      "sublabel": "read-only subagents"
+    },
+    {
+      "id": "script",
+      "type": "backend",
+      "icon": "terminal",
+      "label": "Script",
+      "sublabel": "factory.ts, exact work"
+    },
+    {
+      "id": "state",
+      "type": "database",
+      "label": "State file",
+      "sublabel": "factory-state.json"
+    },
+    {
+      "id": "docs",
+      "type": "database",
+      "icon": "doc",
+      "label": "Documents",
+      "sublabel": "Spec, design, Tickets"
+    },
+    {
+      "id": "tabs",
+      "type": "frontend",
+      "icon": "bot",
+      "label": "Ticket agents",
+      "sublabel": "Implementer, deslop, Reviewer"
+    },
+    {
+      "id": "guard",
+      "type": "security",
+      "label": "Guard",
+      "sublabel": "hook on each tool call"
+    },
+    {
+      "id": "clones",
+      "type": "database",
+      "icon": "doc",
+      "label": "Clones and worktrees",
+      "sublabel": "integration branches"
+    },
+    {
+      "id": "remote",
+      "type": "cloud",
+      "label": "Your git remote",
+      "sublabel": "new branch, never main"
+    }
+  ],
+  "connections": [
+    {
+      "id": "a1",
+      "from": "user",
+      "to": "orch",
+      "label": "Answers, approvals",
+      "variant": "emphasis"
+    },
+    {
+      "id": "a2",
+      "from": "orch",
+      "to": "script",
+      "label": "next, decisions",
+      "variant": "emphasis"
+    },
+    {
+      "id": "a3",
+      "from": "orch",
+      "to": "sub",
+      "label": "Ask for a reading"
+    },
+    {
+      "id": "a4",
+      "from": "script",
+      "to": "state",
+      "label": "Read and write"
+    },
+    {
+      "id": "a5",
+      "from": "script",
+      "to": "docs",
+      "label": "Commit approvals"
+    },
+    {
+      "id": "a6",
+      "from": "script",
+      "to": "tabs",
+      "label": "Open, send, interrupt",
+      "variant": "emphasis"
+    },
+    {
+      "id": "a7",
+      "from": "tabs",
+      "to": "script",
+      "label": "Reports, Blockers"
+    },
+    {
+      "id": "a8",
+      "from": "tabs",
+      "to": "clones",
+      "label": "Commit in a worktree"
+    },
+    {
+      "id": "a9",
+      "from": "script",
+      "to": "clones",
+      "label": "Check and merge"
+    },
+    {
+      "id": "a10",
+      "from": "guard",
+      "to": "tabs",
+      "label": "Refuse a call",
+      "variant": "security"
+    },
+    {
+      "id": "a11",
+      "from": "guard",
+      "to": "orch",
+      "label": "Refuse a call",
+      "variant": "security"
+    },
+    {
+      "id": "a12",
+      "from": "script",
+      "to": "remote",
+      "label": "Push what you approved",
+      "variant": "security"
+    }
+  ]
+}

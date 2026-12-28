@@ -1,0 +1,121 @@
+{
+  "schema_version": 3,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "The life of a Ticket",
+    "locale": "en",
+    "output": "ticket-life.html",
+    "quality_profile": "showcase"
+  },
+  "mainPath": [
+    "build",
+    "deslop",
+    "checks",
+    "review",
+    "merge"
+  ],
+  "states": [
+    {
+      "id": "build",
+      "type": "start",
+      "label": "Build",
+      "sublabel": "Implementer"
+    },
+    {
+      "id": "deslop",
+      "type": "active",
+      "label": "Deslop",
+      "sublabel": "fresh agent"
+    },
+    {
+      "id": "checks",
+      "type": "decision",
+      "label": "Checks",
+      "sublabel": "run by the script"
+    },
+    {
+      "id": "review",
+      "type": "decision",
+      "label": "Review",
+      "sublabel": "cannot edit code"
+    },
+    {
+      "id": "merge",
+      "type": "success",
+      "label": "Merged",
+      "sublabel": "one at a time"
+    },
+    {
+      "id": "blocker",
+      "type": "waiting",
+      "label": "Paused by a Blocker",
+      "sublabel": "waits for your decision"
+    }
+  ],
+  "transitions": [
+    {
+      "id": "t1",
+      "from": "build",
+      "to": "deslop",
+      "label": "report"
+    },
+    {
+      "id": "t2",
+      "from": "deslop",
+      "to": "checks",
+      "label": "commits"
+    },
+    {
+      "id": "t3",
+      "from": "checks",
+      "to": "review",
+      "label": "pass"
+    },
+    {
+      "id": "t4",
+      "from": "review",
+      "to": "merge",
+      "label": "clear"
+    },
+    {
+      "id": "t6",
+      "from": "checks",
+      "to": "build",
+      "label": "fail, 3 fixes at most"
+    },
+    {
+      "id": "t7",
+      "from": "review",
+      "to": "build",
+      "label": "must fix, 2 rounds at most"
+    },
+    {
+      "id": "t8",
+      "from": "build",
+      "to": "blocker",
+      "label": "design does not work",
+      "variant": "security"
+    },
+    {
+      "id": "t9",
+      "from": "checks",
+      "to": "blocker",
+      "label": "still fails",
+      "variant": "security"
+    },
+    {
+      "id": "t10",
+      "from": "review",
+      "to": "blocker",
+      "label": "cannot be settled",
+      "variant": "security"
+    },
+    {
+      "id": "t11",
+      "from": "blocker",
+      "to": "build",
+      "label": "you settled it",
+      "variant": "dashed"
+    }
+  ]
+}

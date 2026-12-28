@@ -233,7 +233,7 @@ function compare(source: Copied, { bare, tip }: { bare: string; tip: string }): 
   }
   for (const problem of problems) say(`${skill}: ${problem}`);
   if (problems.length > 0) say(`${skill}: left as it was`);
-  else if (adapted) say(`${skill}: it is adapted by hand, so it is only reported. The README says how to record it.`);
+  else if (adapted) say(`${skill}: it is adapted by hand, so it is only reported. docs/detailed-design.md says how to record it.`);
   else return { source, bare, tip, files: byName(after) };
 }
 
@@ -370,7 +370,7 @@ function test(root: string, copy: string): void {
     );
     if (status !== 0) {
       say(`${stdout}\n${stderr}`);
-      throw new Refusal('the skill tests fail on the result, so nothing was changed. Update the other skills alone, or see the README.');
+      throw new Refusal('the skill tests fail on the result, so nothing was changed. Update the other skills alone, or see docs/detailed-design.md.');
     }
   } finally {
     // Only the link goes, never what it points to.
